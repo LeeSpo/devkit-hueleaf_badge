@@ -630,9 +630,16 @@ static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
     uint64_t content = UINT64_C(14695981039346656037);
     uint8_t chunk[1024];
     size_t total = 0, got_chunk;
+#ifdef CONFIG_HL_REMOTE
+    bool mono_image = true;
+#endif
     while (f && (got_chunk = fread(chunk, 1, sizeof(chunk), f)) > 0) {
         total += got_chunk;
         content = fingerprint(content, chunk, got_chunk);
+#ifdef CONFIG_HL_REMOTE
+        for (size_t j = 0; mono_image && j < got_chunk; j++)
+            if (chunk[j] & 0xee) mono_image = false; /* only ink 0/1 in both nibbles */
+#endif
         if (total > SCREEN_FRAME_BYTES) break;
     }
     if (!f || total != SCREEN_FRAME_BYTES || ferror(f) || fseek(f, 0, SEEK_SET) != 0) {
@@ -656,11 +663,36 @@ static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
     esp_err_t init = screen_driver_init();
     if (init != ESP_OK) { fclose(f); sd_unlock(); runtime_display_end(); return init; }
 #endif
-    screen_driver_mono_stash_lost();   /* s_frame is about to hold image data */
 #ifdef CONFIG_HL_REMOTE
-    if (s_strip) { frame_fill(s_frame, SCREEN_COLOR_WHITE); draw_strip(i, n); }
-    remote_frame_stream_t stream = {.file=f, .strip=s_strip};
-    esp_err_t result = screen_driver_show_card_stream(remote_read_frame, &stream);
+    esp_err_t result = ESP_OK;
+    if (mono_image && screen_driver_mono_fast_enabled()) {
+        /* Reuse the UI canvas; the driver owns the separate previous plane.
+         * Decode the complete desired frame before displaying anything. */
+        size_t offset = 0;
+        while (offset < SCREEN_FRAME_BYTES) {
+            size_t count = SCREEN_FRAME_BYTES - offset;
+            if (count > sizeof(chunk)) count = sizeof(chunk);
+            if (fread(chunk, 1, count, f) != count) { result = ESP_FAIL; break; }
+            for (size_t j = 0; j < count; j++) {
+                size_t at = offset + j;
+                int x = SCREEN_WIDTH - 1 - at / (SCREEN_HEIGHT / 2);
+                int y = (at % (SCREEN_HEIGHT / 2)) * 2;
+                frame_set(s_frame, x, y, chunk[j] >> 4);
+                frame_set(s_frame, x, y + 1, chunk[j] & 0x0f);
+            }
+            offset += count;
+        }
+        if (result == ESP_OK) {
+            if (s_strip) draw_strip(i, n);
+            ESP_LOGI(TAG, "black/white image via MonoFast: %s", name);
+            result = screen_driver_show_mono_bitmap(s_frame, FRAME_UI_BYTES);
+        }
+    } else {
+        screen_driver_mono_stash_lost();
+        if (s_strip) { frame_fill(s_frame, SCREEN_COLOR_WHITE); draw_strip(i, n); }
+        remote_frame_stream_t stream = {.file=f, .strip=s_strip};
+        result = screen_driver_show_card_stream(remote_read_frame, &stream);
+    }
     if (fclose(f) != 0 && result == ESP_OK) result = ESP_FAIL;
     if (result == ESP_OK) {
         view_saved(i, n, name, content);
@@ -669,6 +701,7 @@ static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
     sd_unlock(); runtime_display_end();
     return result;
 #else
+    screen_driver_mono_stash_lost();   /* legacy 4bpp buffer holds image data */
     size_t got = f ? fread(s_frame, 1, SCREEN_FRAME_BYTES, f) : 0;
     bool io_error = f && ferror(f);
     if (f && fclose(f) != 0) io_error = true;

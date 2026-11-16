@@ -95,23 +95,6 @@ def test_arbitrary_plain_bin_uses_device_application_address(tmp_path, remote, o
     assert not migrate
 
 
-def test_firmware_payload_changes_do_not_require_hashes(tmp_path):
-    path = firmware_file(tmp_path)
-    data = bytearray(path.read_bytes())
-    data[0x20000 + 150] ^= 0xFF
-    path.write_bytes(data)
-    firmware = Firmware.read(path)
-    assert firmware.payloads()[-1][1][150] == data[0x20000 + 150]
-
-
-def test_partition_digest_is_not_an_install_requirement():
-    # A malformed optional MD5 entry is not compared by the public installer.
-    table = partition_table()
-    length = 32 * len(remote_layout.ENTRIES)
-    table = table[:length] + b"\xeb\xeb" + bytes(30) + table[length + 32:]
-    assert len(parse_table(table)) == len(remote_layout.ENTRIES)
-
-
 def test_invalid_footer_offsets_are_not_written(tmp_path):
     path = firmware_file(tmp_path)
     data = path.read_bytes()

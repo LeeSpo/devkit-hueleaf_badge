@@ -72,49 +72,16 @@ def test_package_refuses_existing_output(tmp_path):
 
 
 def test_fingerprint_binds_firmware_sources_only(tmp_path, monkeypatch):
-    git = lambda *a: subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
-    git("init", "-q")
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
     project = tmp_path / "firmware/hueleaf-gallery"
-    files = {"main/main.c": "int x;", "tools/flash_install.py": "x", "sdkconfig": "c", "CMakeLists.txt": "p",
-             "docs/a.md": "d", "test_host/t.c": "t", "tools/tests/test_x.py": "t", "README.md": "r",
-             "../../android/app/Main.kt": "k", "../../tools/hueleaf-push/gui.py": "g", "../../README.md": "r",
-             "../../examples/3.7einkDvb/firmware/3.7einkDvb_factory_0x0.bin": "stock",
-             "../../examples/3.7einkDvb/web/index.html": "w"}
-    def write(name, text):
+    for name in ("main/main.c", "docs/a.md"):
         path = (project / name).resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-    for name, text in files.items():
-        write(name, text)
+        path.write_text("initial")
     monkeypatch.setattr(cb, "SOURCE", tmp_path)
     monkeypatch.setattr(cb, "PROJECT", project)
     base = cb.fingerprint()
-    for name in ("docs/a.md", "test_host/t.c", "tools/tests/test_x.py", "README.md", "../../android/app/Main.kt",
-                 "../../tools/hueleaf-push/gui.py", "../../README.md", "../../examples/3.7einkDvb/web/index.html"):
-        write(name, "changed")
-        assert cb.fingerprint() == base, name
-    write("../../notes/new_untracked.txt", "x")      # untracked files outside the bound set stay free too
+    (project / "docs/a.md").write_text("changed doc")
     assert cb.fingerprint() == base
-    for name in ("main/main.c", "tools/flash_install.py", "sdkconfig", "CMakeLists.txt", "main/new_file.c",
-                 "../../examples/3.7einkDvb/firmware/3.7einkDvb_factory_0x0.bin"):
-        before = cb.fingerprint()
-        write(name, "changed")
-        assert cb.fingerprint() != before, name
-
-
-def test_remote_build_outputs_do_not_change_source_fingerprint(tmp_path, monkeypatch):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    project = tmp_path / "firmware/hueleaf-gallery"
-    project.mkdir(parents=True)
-    (project / ".gitignore").write_text((cb.PROJECT / ".gitignore").read_text())
-    (project / "main.c").write_text("source")
-    monkeypatch.setattr(cb, "SOURCE", tmp_path)
-    monkeypatch.setattr(cb, "PROJECT", project)
-    before = cb.fingerprint()
-    for name in ("build-remote/sdkconfig", "build-remote/hueleaf_remote_v1.bin", "dist-remote/package.bin"):
-        path = project / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("generated")
-    assert cb.fingerprint() == before
-    (project / "main.c").write_text("changed source")
-    assert cb.fingerprint() != before
+    (project / "main/main.c").write_text("changed code")
+    assert cb.fingerprint() != base

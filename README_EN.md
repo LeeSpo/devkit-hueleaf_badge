@@ -38,7 +38,7 @@ Photos are stored on a TF / MicroSD card, and you can easily manage and upload i
 ## ✨ Key Features
 
 - 🎨 **Vibrant 6-Color E-Paper Display**: Optimized dithering algorithms for the 3.7″ 480×720 display (black, white, yellow, red, blue, green).
-- ⚡ **MonoFast Quick Refresh**: Black & white partial refresh (~0.2s) for image lists and status screens, eliminating frequent full-screen blinking.
+- ⚡ **MonoFast Differential Refresh**: Image lists, status screens and strictly black/white images compare successive frames and skip unchanged images; a [rectangle-update API](firmware/hueleaf-gallery/docs/mono-partial-refresh.md) is available. Changed frames still transfer full panel RAM; initial and periodic cleaning may flash the whole screen.
 - 📱 **BLE Wireless Remote Control**: Modern Android companion app (Material 3) supporting wireless gallery browsing (with CJK label support), remote photo switching, and battery/status monitoring.
 - 🖥️ **Cross-Platform PC Tools**: Driver-free Web GUI and Python CLI supporting drag-and-drop crop, live preview, batch upload, and RTC time sync.
 - ⏱️ **Scheduled Deep-Sleep Playback**: Automatic photo rotation at configurable intervals with ultra-low-power deep sleep between switches. Screen retains images with zero power consumption.

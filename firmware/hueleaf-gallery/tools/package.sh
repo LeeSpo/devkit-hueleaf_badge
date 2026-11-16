@@ -41,17 +41,19 @@ else
   0x10000 "$D/recovery/stock_app.bin" 0x180000 "$I/otadata_ota0.bin" 0x190000 "$I/gallery_ota0.bin"
 fi
 printf '仅供空白芯片/恢复：完整镜像会覆盖 NVS，日常试版本请用 ../install/flash_install.py。\n' > "$D/recovery/README.txt"
-if [ -f docs/release-notes.md ]; then
-  cp docs/release-notes.md "$D/README.md"
-else
-  cp docs/preflash-fixes.md "$D/README.md"
-fi
+# Include available documentation only; missing docs do not block packaging.
+for doc in docs/release-notes.md docs/preflash-fixes.md; do
+  if [ -f "$doc" ]; then
+    cp "$doc" "$D/README.md"
+    break
+  fi
+done
 mkdir -p "$D/docs"
-for doc in remote-control.md ble-protocol.md flash-layout.md real_hw_test.md remote-validation.md usb-wake.md; do
-  cp "docs/$doc" "$D/docs/"
+for doc in docs/*.md; do
+  if [ -f "$doc" ]; then cp "$doc" "$D/docs/"; fi
 done
 if [ "$REMOTE" = remote-v1 ]; then
-  cp docs/remote-control.md "$D/README.md"
+  if [ -f docs/remote-control.md ]; then cp docs/remote-control.md "$D/README.md"; fi
   printf 'remote-v1 recovery image: changes partition layout. Use install/flash_install.py with full backup. Never merge over existing NVS without explicit recovery.
 ' > "$D/recovery/README.txt"
 fi

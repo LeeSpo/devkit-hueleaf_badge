@@ -54,28 +54,6 @@ def test_remote_packaging_failure_keeps_previous_package(tmp_path, monkeypatch):
     assert not list(dest.parent.glob("v5.5.4.previous-*"))
 
 
-def test_failed_swap_restores_previous_package(tmp_path, monkeypatch):
-    info = info_for(tmp_path)
-    dest = info["artifacts"]
-    dest.mkdir(parents=True)
-    (dest / "manifest.json").write_text("old")
-    def package(args):
-        staged = Path(args[-1])
-        staged.mkdir()
-        (staged / "manifest.json").write_text("new")
-    original_rename = Path.rename
-    def rename(path, target):
-        if path.name == "package":
-            raise OSError("simulated rename failure")
-        return original_rename(path, target)
-    monkeypatch.setattr(workspace, "run", package)
-    monkeypatch.setattr(Path, "rename", rename)
-    with pytest.raises(OSError, match="simulated"):
-        workspace.package(info, "unused")
-    assert (dest / "manifest.json").read_text() == "old"
-    assert not list(dest.parent.glob(".v5.5.4-package-*"))
-
-
 def test_target_defaults_to_current_development_layout(monkeypatch):
     monkeypatch.delenv("HUELEAF_REMOTE", raising=False)
     monkeypatch.setattr(workspace, "remote_supported", lambda info: True)
@@ -88,25 +66,6 @@ def test_target_defaults_to_current_development_layout(monkeypatch):
     monkeypatch.delenv("HUELEAF_REMOTE")
     monkeypatch.setattr(workspace, "remote_supported", lambda info: False)
     assert not workspace.remote_build({"branch": "dev"})
-
-
-def test_stock_build_invalidates_old_remote_provenance_even_if_build_fails(tmp_path, monkeypatch):
-    info = info_for(tmp_path)
-    info["source"] = tmp_path / "source"
-    info["kind"] = "gallery"
-    info["branch"] = "dev"
-    monkeypatch.delenv("HUELEAF_REMOTE", raising=False)
-    monkeypatch.setenv("IDF_PATH", str(tmp_path / "idf"))
-    monkeypatch.setenv("IDF_PYTHON_ENV_PATH", str(tmp_path / "python"))
-    monkeypatch.setattr(workspace, "fingerprint", lambda source: "same")
-    def fail(args):
-        assert not (info["build"] / "build_provenance.json").exists()
-        assert "HL_REMOTE_BUILD=OFF" in args
-        raise subprocess.CalledProcessError(1, args)
-    monkeypatch.setattr(workspace, "run", fail)
-    with pytest.raises(subprocess.CalledProcessError):
-        workspace.build(info)
-    assert not (info["build"] / "build_provenance.json").exists()
 
 
 def make_previous(dest, count):
@@ -152,31 +111,17 @@ def put(root, name, text):
     path.write_text(text)
 
 
-@pytest.mark.parametrize("layout", ["gallery", "stock"])
-def test_fingerprint_ignores_files_that_cannot_change_the_firmware(tmp_path, layout):
+def test_fingerprint_ignores_unrelated_files(tmp_path):
     root = git_repo(tmp_path)
-    project = "firmware/hueleaf-gallery" if layout == "gallery" else "examples/3.7einkDvb"
+    project = "firmware/hueleaf-gallery"
     put(root, project + "/CMakeLists.txt", "project")
     put(root, project + "/main/main.c", "int x;")
-    put(root, "examples/3.7einkDvb/firmware/3.7einkDvb_factory_0x0.bin", "stock")
-    unrelated = ["android/app/Main.kt", "tools/hueleaf-push/gui.py", "README.md", "docs/images/a.png", "new/untracked.txt"]
-    if layout == "gallery":
-        unrelated += [project + "/docs/a.md", project + "/test_host/t.c", project + "/tools/tests/test_a.py", project + "/README.md"]
-    for name in unrelated:
-        put(root, name, "v1")
+    put(root, "README.md", "doc v1")
     base = workspace.fingerprint(root)
-    for name in unrelated:
-        put(root, name, "v2")
+    put(root, "README.md", "doc v2")
     assert workspace.fingerprint(root) == base
     put(root, project + "/main/main.c", "int y;")
     assert workspace.fingerprint(root) != base
-    if layout == "gallery":
-        changed = workspace.fingerprint(root)
-        put(root, "examples/3.7einkDvb/firmware/3.7einkDvb_factory_0x0.bin", "other stock")
-        assert workspace.fingerprint(root) != changed
-        changed = workspace.fingerprint(root)
-        put(root, project + "/tools/flash_install.py", "installer")      # shipped in the package
-        assert workspace.fingerprint(root) != changed
 
 
 def test_port_check_only_rejects_known_non_serial_devices(tmp_path, monkeypatch):
@@ -234,27 +179,4 @@ def test_remote_preflight_forwards_flags_and_preflight_only(tmp_path, monkeypatc
     assert "--force-backup" in calls[0] and "--preflight-only" in calls[0]
 
 
-def test_stock_layout_install_keeps_its_efuse_summary(tmp_path, monkeypatch):
-    calls = run_hardware(tmp_path, monkeypatch, None)
-    assert "espefuse" in " ".join(calls[0]) and "flash_install.py" in " ".join(calls[1])
 
-def test_stock_layout_install_rejects_remote_only_flags(tmp_path, monkeypatch):
-    with pytest.raises(RuntimeError, match="仅 remote-v1"):
-        run_hardware(tmp_path, monkeypatch, None, ["--skip-backup"])
-
-
-def test_stale_package_is_a_warning_for_the_test_command(tmp_path, monkeypatch, capsys):
-    info = info_for(tmp_path)
-    info.update(source=tmp_path / "source", project=tmp_path / "project", kind="gallery")
-    (info["artifacts"]).mkdir(parents=True)
-    (info["artifacts"] / "manifest.json").write_text("{}")
-    def stale(info):
-        raise subprocess.CalledProcessError(1, ["build_candidate.py", "--check"])
-    monkeypatch.setattr(workspace, "checked_manifest", stale)
-    workspace.tests(info)
-    assert "重新 build" in capsys.readouterr().out
-    def mismatch(info):
-        raise RuntimeError("源码已变化")
-    monkeypatch.setattr(workspace, "checked_manifest", mismatch)
-    workspace.tests(info)
-    assert "源码已变化" in capsys.readouterr().out

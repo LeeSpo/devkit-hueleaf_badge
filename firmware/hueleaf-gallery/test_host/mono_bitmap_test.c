@@ -81,6 +81,9 @@ static void show(const uint8_t *bitmap, uint8_t *previous, bool first, bool clea
     assert(mono_fast_show_bitmap_locked(bitmap, previous) == ESP_OK);
     assert(planes == expected_planes && plane_bytes == SCREEN_FRAME_BYTES);
     assert(!memcmp(previous, reference_prev, SCREEN_MONO_BYTES));
+    screen_mono_region_t dirty;
+    assert(mono_fast_bitmap_region_locked(bitmap, previous, &dirty));
+    assert(dirty.width == 0 && dirty.height == 0);
 }
 int main(void)
 {
@@ -89,6 +92,8 @@ int main(void)
     memset(guarded_bitmap, 0xa5, sizeof(guarded_bitmap));
     memset(guarded_previous, 0x5a, sizeof(guarded_previous));
     srand(17);
+    screen_mono_region_t dirty;
+    assert(!mono_fast_bitmap_region_locked(bitmap, previous, &dirty));
     for (int frame = 0; frame < 45; frame++) {
         if (frame == 0) memset(bitmap, 0, SCREEN_MONO_BYTES);
         else if (frame == 1) memset(bitmap, 255, SCREEN_MONO_BYTES);
@@ -102,18 +107,41 @@ int main(void)
         assert(guarded_bitmap[0] == 0xa5 && guarded_bitmap[sizeof(guarded_bitmap)-1] == 0xa5);
         assert(guarded_previous[0] == 0x5a && guarded_previous[sizeof(guarded_previous)-1] == 0x5a);
     }
+    /* Exact logical bounds across reversed controller columns and unaligned
+     * y bits; a different backing store cannot establish the baseline. */
+    bitmap[10 * (SCREEN_HEIGHT / 8)] ^= 0x04;       /* (10, 5) */
+    bitmap[14 * (SCREEN_HEIGHT / 8) + 2] ^= 0x10;   /* (14, 19) */
+    assert(mono_fast_bitmap_region_locked(bitmap, previous, &dirty));
+    assert(dirty.x == 10 && dirty.y == 5 && dirty.width == 5 && dirty.height == 15);
+    bitmap[0] ^= 0x80;
+    bitmap[SCREEN_MONO_BYTES - 1] ^= 1;
+    assert(mono_fast_bitmap_region_locked(bitmap, previous, &dirty));
+    assert(dirty.x == 0 && dirty.y == 0 && dirty.width == SCREEN_WIDTH && dirty.height == SCREEN_HEIGHT);
+    bitmap[10 * (SCREEN_HEIGHT / 8)] ^= 0x04;
+    bitmap[14 * (SCREEN_HEIGHT / 8) + 2] ^= 0x10;
+    bitmap[0] ^= 0x80;
+    bitmap[SCREEN_MONO_BYTES - 1] ^= 1;
+    assert(mono_fast_bitmap_region_locked(bitmap, previous, &dirty) && dirty.width == 0);
+    static uint8_t other[SCREEN_MONO_BYTES];
+    assert(!mono_fast_bitmap_region_locked(bitmap, other, &dirty));
+    assert(!mono_fast_bitmap_region_locked(NULL, previous, &dirty));
+    assert(!mono_fast_bitmap_region_locked(bitmap, previous, NULL));
     for (failure = 1; failure <= 3; failure++) {
         checking = false; data_calls = 0;
         assert(mono_fast_show_bitmap_locked(bitmap, previous) != ESP_OK);
         assert(!mono_fast_active());
+        assert(!mono_fast_bitmap_region_locked(bitmap, previous, &dirty));
         int saved = failure; failure = 0;
         show(bitmap, previous, true, false); /* corrupted baseline never reused */
         failure = saved;
     }
     failure = 0;
-    mono_fast_drop_stash(); show(bitmap, previous, true, false);
-    mono_fast_forget(); show(bitmap, previous, true, false);
-    static uint8_t other[SCREEN_MONO_BYTES];
+    mono_fast_drop_stash();
+    assert(!mono_fast_bitmap_region_locked(bitmap, previous, &dirty));
+    show(bitmap, previous, true, false);
+    mono_fast_forget();
+    assert(!mono_fast_bitmap_region_locked(bitmap, previous, &dirty));
+    show(bitmap, previous, true, false);
     show(bitmap, other, true, false); /* changed backing store forces clear */
     show(bitmap, previous, true, false);
     static uint8_t legacy[SCREEN_FRAME_BYTES];

@@ -686,6 +686,16 @@ esp_err_t screen_driver_show_mono_bitmap(const uint8_t *bitmap, size_t len)
 #if CONFIG_HL_MONO_FAST
     if (s_mono_enabled) {
         xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
+        screen_mono_region_t dirty = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+        bool baseline = mono_fast_bitmap_region_locked(bitmap, s_mono_previous, &dirty);
+        if (baseline && dirty.width == 0) {
+            xSemaphoreGive(s_ctx.lock);
+            ESP_LOGI(TAG, "MonoFast unchanged: skip refresh");
+            return ESP_OK;
+        }
+        ESP_LOGI(TAG, "MonoFast %s region x=%d y=%d w=%d h=%d (full RAM transfer)",
+                 baseline ? "differential" : "rebuild", dirty.x, dirty.y,
+                 dirty.width, dirty.height);
         board_spi_lock();
         invalidate_display();
         esp_err_t err = mono_fast_show_bitmap_locked(bitmap, s_mono_previous);
@@ -700,6 +710,35 @@ esp_err_t screen_driver_show_mono_bitmap(const uint8_t *bitmap, size_t len)
 #endif
     mono_bitmap_stream_t stream = {.bitmap = bitmap};
     return screen_driver_show_stream(read_mono_bitmap, &stream);
+}
+
+esp_err_t screen_driver_update_mono_bitmap(uint8_t *canvas, size_t len,
+                                           screen_mono_region_t region,
+                                           const uint8_t *pixels, size_t pixels_len)
+{
+    if (!s_ctx.inited || !canvas || !pixels) return ESP_ERR_INVALID_STATE;
+    if (len != SCREEN_MONO_BYTES) return ESP_ERR_INVALID_SIZE;
+    if (region.x < 0 || region.y < 0 || region.width <= 0 || region.height <= 0 ||
+        region.x >= SCREEN_WIDTH || region.y >= SCREEN_HEIGHT ||
+        region.width > SCREEN_WIDTH - region.x ||
+        region.height > SCREEN_HEIGHT - region.y) return ESP_ERR_INVALID_ARG;
+    size_t stride = ((size_t)region.width + 7) / 8;
+    if (pixels_len != stride * region.height) return ESP_ERR_INVALID_SIZE;
+    uintptr_t dst = (uintptr_t)canvas, src = (uintptr_t)pixels;
+    if (src >= dst ? src - dst < len : dst - src < pixels_len)
+        return ESP_ERR_INVALID_ARG;
+
+    for (int y = 0; y < region.height; y++) {
+        for (int x = 0; x < region.width; x++) {
+            size_t pixel = (size_t)(region.x + x) * SCREEN_HEIGHT + region.y + y;
+            uint8_t mask = (uint8_t)(0x80 >> (pixel & 7));
+            if (pixels[y * stride + x / 8] & (0x80 >> (x & 7)))
+                canvas[pixel / 8] |= mask;
+            else
+                canvas[pixel / 8] &= (uint8_t)~mask;
+        }
+    }
+    return screen_driver_show_mono_bitmap(canvas, len);
 }
 #endif
 

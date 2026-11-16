@@ -24,7 +24,10 @@ static int32_t saved_display_cur, saved_display_count;
 static uint8_t saved_display_strip;
 static char saved_display_name[64];
 static uint8_t frame_byte = 0x55;
+static const uint8_t *frame_data;
+static size_t frame_size = 172800;
 #ifdef CONFIG_HL_REMOTE
+static bool mono_enabled = true;
 static uint8_t last_card_byte;
 static const uint8_t *last_mono_bitmap;
 static int mono_calls;
@@ -63,7 +66,7 @@ static FILE *fake_open(const char *path, const char *mode) {
     for (int i=0; i<card_count; i++) if (strstr(path,card_names[i])) found=true;
     if (!found) return NULL;
     FILE *f = tmpfile(); assert(f);
-    for (int i = 0; i < 172800; ++i) fputc(frame_byte, f);
+    for (size_t i = 0; i < frame_size; ++i) fputc(frame_data ? frame_data[i] : frame_byte, f);
     rewind(f); return f;
 }
 static DIR *fake_opendir(const char *path) { (void)path; dir_pos=0; return (DIR *)1; }
@@ -168,6 +171,7 @@ esp_err_t screen_driver_show_frame(const uint8_t *f,size_t len) { assert(f && le
 esp_err_t screen_driver_show_mono(uint8_t *f, size_t len) { return screen_driver_show_frame(f, len); }
 #ifdef CONFIG_HL_REMOTE
 esp_err_t screen_driver_init(void) { return ESP_OK; }
+bool screen_driver_mono_fast_enabled(void) { return mono_enabled; }
 void remote_render_done(bool success) { remote_completions++; remote_success = success; }
 esp_err_t screen_driver_show_mono_bitmap(const uint8_t *bitmap, size_t len)
 {
@@ -189,12 +193,14 @@ esp_err_t screen_driver_show_card_stream(screen_frame_read_cb_t read_cb, void *c
 #endif
 bool tap_enabled(void) { return tap_on; }
 void screen_driver_mono_stash_lost(void) {}
+#ifndef GALLERY_REAL_FRAME
 void frame_fill(uint8_t *f,uint8_t ink) { memset(f,ink,FRAME_UI_BYTES); }
 void frame_rect(uint8_t *f,int x,int y,int w,int h,uint8_t ink) { (void)f;(void)x;(void)y;(void)w;(void)h;(void)ink; }
 int frame_text(uint8_t *f,int x,int y,const char *s,int scale,uint8_t ink) { (void)f;(void)y;(void)s;(void)scale;(void)ink; return x; }
 int frame_text_width(const char *s,int scale) { (void)s;(void)scale; return 0; }
 void frame_bitmap_centered(uint8_t *f,const msg_bitmap_t *b,int y,uint8_t ink) { (void)f;(void)b;(void)y;(void)ink; }
 void frame_bits(uint8_t *f,int x,int y,int w,int h,const uint8_t *b,uint8_t ink) { (void)f;(void)x;(void)y;(void)w;(void)h;(void)b;(void)ink; }
+#endif
 esp_err_t axp2101_gauge_status(bool *e,bool *p,int *s) { (void)e;(void)p;(void)s; return ESP_FAIL; }
 esp_err_t pcf8563_get_time(pcf8563_time_t *t) { (void)t; return ESP_FAIL; }
 

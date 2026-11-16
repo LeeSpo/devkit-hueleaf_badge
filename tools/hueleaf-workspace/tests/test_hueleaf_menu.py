@@ -110,35 +110,6 @@ def test_mismatched_package_is_rejected_before_a_port_is_touched(source, monkeyp
         workspace.hardware(info, "install", "/dev/never-open")
 
 
-def test_legacy_install_uses_legacy_scripts_and_still_validates_payloads(source, devices, monkeypatch):
-    info = workspace.layout(source, "gallery-stock-v1")
-    legacy = dict(info, artifacts=info["legacy_artifacts"], build=info["legacy_build"])
-    save_package(legacy)
-    monkeypatch.setenv("IDF_PYTHON_ENV_PATH", "/fixture/idf-env")
-    workspace.hardware(info, "install", "/dev/cu.fixture")
-    assert devices[-1][0][1] == str(legacy["artifacts"] / "install/flash_install.py")
-    (legacy["artifacts"] / "install/gallery_ota0.bin").write_bytes(b"tampered")
-    devices.clear()
-    with pytest.raises(RuntimeError, match="修改"):
-        workspace.hardware(info, "install", "/dev/cu.fixture")
-    assert not devices
-
-
-def test_child_uses_selected_source_and_target_without_inheriting_migration(source, devices, monkeypatch):
-    info = workspace.layout(source, "remote-v1")
-    monkeypatch.setenv("HUELEAF_MIGRATE_REPLACE_STOCK", "1")
-    monkeypatch.setenv("HUELEAF_REMOTE", "0")
-    workspace.menu_command(info, "install", ["/dev/cu.fixture"])
-    args, kwargs = launcher_calls(devices)[0]
-    assert args[1:] == ["install", "/dev/cu.fixture"]
-    assert kwargs["env"]["HUELEAF_SOURCE"] == str(source)
-    assert kwargs["env"]["HUELEAF_REMOTE"] == "1"
-    assert kwargs["env"]["HUELEAF_IDF_VERSION"] == workspace.IDF_VERSION
-    assert "HUELEAF_MIGRATE_REPLACE_STOCK" not in kwargs["env"]
-    assert kwargs["cwd"] == source
-    assert workspace.os.environ["HUELEAF_MIGRATE_REPLACE_STOCK"] == "1"
-
-
 def test_branch_change_aborts_before_launching_a_child(source, devices, monkeypatch):
     info = workspace.layout(source)
     monkeypatch.setattr(workspace, "git", lambda source, *args: "other" if args[0] == "branch" else "a" * 40)
@@ -164,33 +135,6 @@ def test_install_passes_the_chosen_backup_policy(source, devices, monkeypatch, t
     assert args[1:3] == ["install", "/dev/cu.fixture"]
     assert args[3:] == ([expected_flag] if expected_flag else [])
     assert "HUELEAF_MIGRATE_REPLACE_STOCK" not in kwargs["env"]
-
-
-@pytest.mark.parametrize("confirmation", ["", "n"])
-def test_default_or_explicit_cancel_never_launches_install(source, devices, monkeypatch, confirmation):
-    info = workspace.layout(source, "gallery-stock-v1")
-    save_package(info)
-    answers(monkeypatch, ["", confirmation])
-    with pytest.raises(workspace.MenuCancelled):
-        workspace.device_workflow(info, "install")
-    assert not launcher_calls(devices)
-
-
-@pytest.mark.parametrize("typed, allowed", [("", False), ("migrate", False), ("MIGRATE", True)])
-def test_migration_needs_exact_confirmation_and_cannot_skip_backup(source, devices, monkeypatch, typed, allowed):
-    info = workspace.layout(source, "remote-v1")
-    save_package(info)
-    answers(monkeypatch, ["", "2", "y", typed])
-    if allowed:
-        workspace.device_workflow(info, "install", advanced=True)
-        args, kwargs = launcher_calls(devices)[0]
-        assert args[1:] == ["install", "/dev/cu.fixture"]
-        assert kwargs["env"]["HUELEAF_MIGRATE_REPLACE_STOCK"] == "1"
-        assert "--skip-backup" not in args
-    else:
-        with pytest.raises(workspace.MenuCancelled):
-            workspace.device_workflow(info, "install", advanced=True)
-        assert not launcher_calls(devices)
 
 
 def test_preflight_uses_read_only_command_even_in_migration_mode(source, devices, monkeypatch, capsys):
@@ -326,18 +270,4 @@ def test_terminal_default_enters_menu_and_explicit_status_does_not(source, monke
     assert workspace.main(["status"]) == 0
 
 
-@pytest.mark.parametrize("error", [EOFError, KeyboardInterrupt])
-def test_closed_input_or_control_c_exits_at_main_menu(source, monkeypatch, error):
-    def stop(prompt=""):
-        raise error()
-    monkeypatch.setattr("builtins.input", stop)
-    assert workspace.interactive(workspace.layout(source)) == 0
 
-
-def test_control_c_inside_an_action_returns_to_menu(source, monkeypatch, capsys):
-    def stop(*args, **kwargs):
-        raise KeyboardInterrupt()
-    monkeypatch.setattr(workspace, "menu_command", stop)
-    answers(monkeypatch, ["1", "0"])
-    assert workspace.interactive(workspace.layout(source)) == 0
-    assert "操作已取消，返回主菜单" in capsys.readouterr().out

@@ -67,9 +67,26 @@ esp_err_t screen_driver_clear(screen_upload_report_t *report);
  * same buffer with frame_fill/frame_set (they preserve that bit). */
 esp_err_t screen_driver_show_mono(uint8_t *frame, size_t len);
 /* Available in remote-v1 builds: logical x ascending, y ascending, MSB first, 1 white.
- * Driver owns a separate previous-state plane. Same waveform/recovery as the
- * 4bpp path; disabled/failed MonoFast falls back to streamed six-ink OTP. */
+ * Driver owns a separate previous-state plane. Computes exact dirty bounds
+ * against a valid baseline and skips identical frames without SPI/refresh.
+ * Same waveform/recovery as the 4bpp path; disabled/failed MonoFast falls back
+ * to streamed six-ink OTP. Changed frames still write full panel RAM. */
 esp_err_t screen_driver_show_mono_bitmap(const uint8_t *bitmap, size_t len);
+typedef struct {
+    int x, y, width, height;
+} screen_mono_region_t;
+/* Apply a black/white rectangle to a caller-owned, fully initialized 1bpp
+ * canvas (same column-major layout as show_mono_bitmap), then display it.
+ * Patch pixels are ROW-major, MSB first, 1 white, stride=(width+7)/8;
+ * trailing padding bits are ignored. Patch and canvas must not overlap.
+ * The caller serializes canvas access. On display failure the canvas keeps
+ * the desired pixels for retry; invalid arguments never modify it.
+ * Valid MonoFast baselines use differential refresh and skip unchanged frames.
+ * First use, lost baselines and disabled/failed MonoFast redraw the full canvas.
+ * This is not a hardware window: panel RAM is still written in full. */
+esp_err_t screen_driver_update_mono_bitmap(uint8_t *canvas, size_t len,
+                                           screen_mono_region_t region,
+                                           const uint8_t *pixels, size_t pixels_len);
 /* Runtime switch (hueleaf.cfg mono_fast=0); no effect if compiled out. */
 void screen_driver_set_mono_fast(bool on);
 bool screen_driver_mono_fast_enabled(void);

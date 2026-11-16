@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -82,9 +83,100 @@ static esp_err_t card_read(void *ctx, uint8_t *out, size_t cap, size_t *received
 }
 #endif
 static void assert_unlocked(void) { assert(!spi_locked && !mutex_locked); }
+
+static void check_patch(screen_mono_region_t region, const uint8_t *pixels, size_t len)
+{
+    uint8_t before[SCREEN_MONO_BYTES];
+    memcpy(before, bitmap, sizeof(before));
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), region, pixels, len) == ESP_OK);
+    for (int x = 0; x < SCREEN_WIDTH; x++) for (int y = 0; y < SCREEN_HEIGHT; y++) {
+        size_t at = (size_t)x * SCREEN_HEIGHT + y;
+        bool want = !!(before[at / 8] & (0x80 >> (at & 7)));
+        if (x >= region.x && x < region.x + region.width &&
+            y >= region.y && y < region.y + region.height) {
+            size_t p = (size_t)(y - region.y) * ((region.width + 7) / 8) + (x - region.x) / 8;
+            want = !!(pixels[p] & (0x80 >> ((x - region.x) & 7)));
+        }
+        assert(!!(bitmap[at / 8] & (0x80 >> (at & 7))) == want);
+    }
+    assert_unlocked();
+#if !CONFIG_HL_MONO_FAST
+    assert_otp_bitmap();
+#endif
+}
+
+static void test_regions(void)
+{
+    uint8_t pixels[18];
+    for (size_t i = 0; i < sizeof(pixels); i++) pixels[i] = (uint8_t)(0xa5 ^ i);
+    check_patch((screen_mono_region_t){7, 5, 13, 9}, pixels, sizeof(pixels));
+    check_patch((screen_mono_region_t){SCREEN_WIDTH - 13, SCREEN_HEIGHT - 9, 13, 9}, pixels, sizeof(pixels));
+    uint8_t white = 0x80, black = 0;
+    check_patch((screen_mono_region_t){0, 0, 1, 1}, &white, 1);
+    check_patch((screen_mono_region_t){SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1, 1, 1}, &black, 1);
+
+    uint8_t before[SCREEN_MONO_BYTES];
+    memcpy(before, bitmap, sizeof(before));
+    unsigned dtm_before = dtms, ref_before = refreshes;
+    uint32_t generation = screen_driver_generation();
+    screen_mono_region_t bad[] = {
+        {-1, 0, 1, 1}, {0, -1, 1, 1}, {0, 0, 0, 1}, {0, 0, 1, -1},
+        {SCREEN_WIDTH, 0, 1, 1}, {0, SCREEN_HEIGHT, 1, 1},
+        {SCREEN_WIDTH - 1, 0, 2, 1}, {0, SCREEN_HEIGHT - 1, 1, 2},
+        {INT_MAX, 0, 1, 1}, {0, 0, INT_MAX, INT_MAX},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), bad[i], &white, 1) == ESP_ERR_INVALID_ARG);
+    screen_mono_region_t one = {0, 0, 1, 1};
+    assert(screen_driver_update_mono_bitmap(NULL, sizeof(bitmap), one, &white, 1) == ESP_ERR_INVALID_STATE);
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), one, NULL, 1) == ESP_ERR_INVALID_STATE);
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap)-1, one, &white, 1) == ESP_ERR_INVALID_SIZE);
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), one, &white, 0) == ESP_ERR_INVALID_SIZE);
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), one, &white, 2) == ESP_ERR_INVALID_SIZE);
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), one, bitmap, 1) == ESP_ERR_INVALID_ARG);
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), one, bitmap + sizeof(bitmap)-1, 1) == ESP_ERR_INVALID_ARG);
+    assert(!memcmp(before, bitmap, sizeof(before)));
+    assert(dtms == dtm_before && refreshes == ref_before && screen_driver_generation() == generation);
+    assert_unlocked();
+#if CONFIG_HL_MONO_FAST
+    /* Padding bits do not change the displayed pixel; no-op calls neither
+     * write RAM nor advance the periodic-clean counter or generation. */
+    black = 0x7f;
+    for (int i = 0; i < 40; i++)
+        assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap),
+            (screen_mono_region_t){SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1, 1, 1}, &black, 1) == ESP_OK);
+    assert(dtms == dtm_before && refreshes == ref_before && screen_driver_generation() == generation);
+    screen_driver_mono_stash_lost();
+    assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
+    for (int i = 1; i <= 20; i++) {
+        uint8_t pixel = i & 1 ? 0x80 : 0;
+        dtm_before = dtms;
+        assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap),
+            (screen_mono_region_t){SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1, 1, 1}, &pixel, 1) == ESP_OK);
+        assert(dtms == dtm_before + (i == 20 ? 2 : 1));
+        dtm_before = dtms;
+        assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
+        assert(dtms == dtm_before);
+    }
+    /* Failed partial output and failed OTP fallback leave the desired canvas
+     * available, but never a usable physical baseline. Retry must rebuild. */
+    fail_after = 3; stuck_otp_refresh = true;
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), one, &black, 1) == ESP_ERR_TIMEOUT);
+    assert(!(bitmap[0] & 0x80) && !mono_fast_active());
+    assert_unlocked();
+    stuck_otp_refresh = false;
+    dtm_before = dtms;
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap), one, &black, 1) == ESP_OK);
+    assert(dtms == dtm_before + 2 && mono_fast_active());
+    assert_unlocked();
+#endif
+}
+
 int main(void)
 {
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_ERR_INVALID_STATE);
+    assert(screen_driver_update_mono_bitmap(bitmap, sizeof(bitmap),
+        (screen_mono_region_t){0, 0, 1, 1}, bitmap, 1) == ESP_ERR_INVALID_STATE);
     initializing = true;
     assert(screen_driver_init() == ESP_OK); assert_unlocked();
     initializing = false;
@@ -105,9 +197,11 @@ int main(void)
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
     assert(mono_fast_active() && ram_lut && dtms == 2 && refreshes == 2);
     assert(screen_driver_generation() != generation); assert_unlocked();
-    unsigned before = dtms;
+    unsigned before = dtms, refs_before = refreshes;
+    generation = screen_driver_generation();
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
-    assert(dtms == before + 1); assert_unlocked();
+    assert(dtms == before && refreshes == refs_before && screen_driver_generation() == generation);
+    assert_unlocked();
     /* Card streaming must restore OTP after fast UI, release SPI for TF. */
     unsigned reset_before = resets;
     assert(screen_driver_show_card_stream(card_read, NULL) == ESP_OK);
@@ -122,7 +216,7 @@ int main(void)
     screen_driver_set_mono_fast(true);
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
     /* Partial RAM plane triggers recovery and correctly oriented OTP fallback. */
-    fail_after = 3;
+    fail_after = 3; bitmap[0] ^= 0x80;
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
     assert_otp_bitmap(); assert_unlocked(); before = dtms;
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
@@ -136,7 +230,7 @@ int main(void)
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_OK);
     assert(dtms == before+2);
     /* An unsuccessful physical OTP fallback must not report a completed UI. */
-    fail_after = 0; stuck_otp_refresh = true;
+    fail_after = 0; stuck_otp_refresh = true; bitmap[0] ^= 0x80;
     assert(screen_driver_show_mono_bitmap(bitmap, sizeof(bitmap)) == ESP_ERR_TIMEOUT);
     assert(!mono_fast_active()); assert_unlocked();
     stuck_otp_refresh = false;
@@ -144,5 +238,7 @@ int main(void)
     assert(mono_fast_active()); assert_unlocked();
     puts("OK actual screen driver: compact UI/OTP fallback, shared TF SPI, colour transitions, sleep/resume, failure propagation");
 #endif
+    test_regions();
+    puts("OK black/white regions: packing, unaligned edges, bounds, unchanged frames, cleanup and recovery");
     return 0;
 }

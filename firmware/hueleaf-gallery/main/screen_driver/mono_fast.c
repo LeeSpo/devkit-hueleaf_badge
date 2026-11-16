@@ -533,6 +533,34 @@ esp_err_t mono_fast_show_locked(uint8_t *frame)
     return show_frame_locked(&source);
 }
 
+bool mono_fast_bitmap_region_locked(const uint8_t *bitmap, const uint8_t *previous,
+                                     screen_mono_region_t *region)
+{
+    if (!bitmap || !previous || !region || !s_inited || s_state != 2 ||
+        s_prev_const >= 0 || s_previous_owner != previous) return false;
+
+    int left = SCREEN_WIDTH, top = SCREEN_HEIGHT, right = -1, bottom = -1;
+    for (int row = 0; row < EPD_HEIGHT; row++) {
+        int x = SCREEN_WIDTH - 1 - row;
+        for (int byte = 0; byte < EPD_MONO_LINE; byte++) {
+            uint8_t next = code_byte((uint8_t)~bitmap[x * EPD_MONO_LINE + byte]);
+            uint8_t changed = next ^ previous[row * EPD_MONO_LINE + byte];
+            if (!changed) continue;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            for (int bit = 0; bit < 8; bit++) {
+                if (!(changed & (1u << bit))) continue;
+                int y = byte * 8 + bit;
+                if (y < top) top = y;
+                if (y > bottom) bottom = y;
+            }
+        }
+    }
+    *region = right < 0 ? (screen_mono_region_t){0} :
+        (screen_mono_region_t){left, top, right - left + 1, bottom - top + 1};
+    return true;
+}
+
 /* Separate 1bpp planes avoid allocating a 172800-byte 4bpp intermediate.
  * A partial write may modify previous, but any failure invalidates its owner
  * and forces full_clear before it can be read again. */

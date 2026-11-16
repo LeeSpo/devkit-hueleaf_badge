@@ -10,9 +10,13 @@ config HL_MONO_FAST
     default y
     help
         Picker, messages and other non-image screens use the FrameFilm MonoFast
-        RAM waveform (~0.2 s steady, ~3.3 s first frame with full clear).
-        Images always use the stock six-ink OTP waveform. Disable to use the
-        stock full refresh everywhere.
+        differential RAM waveform. Compact UI skips identical frames and can
+        update rectangles on a complete black/white canvas. Changed frames
+        still transfer full panel RAM; first use and lost baselines require
+        full clear. Timing depends on panel/SPI settings (2 MHz by default).
+        Images containing only black/white ink codes also use MonoFast;
+        images with any colour pixel use the stock six-ink OTP waveform.
+        Disable to use the stock full refresh everywhere.
 
 config HL_MONO_FAST_CLEAN_EVERY
     int "MonoFast frames between mono_clear cleanups"

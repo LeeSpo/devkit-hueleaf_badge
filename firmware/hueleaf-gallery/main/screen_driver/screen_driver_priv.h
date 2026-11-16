@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include "esp_err.h"
+#include "screen_driver.h"
 
 esp_err_t sd_write_cmd(uint8_t cmd);
 esp_err_t sd_write_data(const uint8_t *data, size_t len);
@@ -17,6 +17,12 @@ esp_err_t mono_fast_show_locked(uint8_t *frame4bpp);
 /* bitmap: logical column-major, MSB first, 1 white; previous: driver-owned
  * SCREEN_WIDTH*SCREEN_HEIGHT/8 bytes, retained until forget/drop_stash. */
 esp_err_t mono_fast_show_bitmap_locked(const uint8_t *bitmap, uint8_t *previous);
+/* Read-only comparison against a successfully displayed, owned mono baseline.
+ * Returns false if a full redraw is required; otherwise region is the exact
+ * logical dirty bounding box (zero width/height for an unchanged bitmap).
+ * Requires the display lock; does not access SPI or alter cleanup counters. */
+bool mono_fast_bitmap_region_locked(const uint8_t *bitmap, const uint8_t *previous,
+                                     screen_mono_region_t *region);
 /* true while the controller holds a RAM waveform / non-stock registers */
 bool mono_fast_active(void);
 void mono_fast_forget(void);
