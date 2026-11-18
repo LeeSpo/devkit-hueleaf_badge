@@ -46,7 +46,7 @@ static void reboot(uint32_t event)
 int main(void)
 {
     runtime_set_ready(true); usb_wake_boot_init();
-    assert(!usb_wake_boot() && !usb_wake_blocked());
+    assert(!pmic_wake_boot() && !usb_wake_blocked());
     usb_wake_poll(); assert(usb_wake_prepare()==ESP_OK && lp_running && locked && s_pm_held);
     int before=restores; usb_wake_cancel();
     assert(restores==before+1 && !lp_running && !locked && !armed && !s_pm_held);
@@ -62,7 +62,7 @@ int main(void)
         assert(!locked && !lp_running && !rtc_pins && !s_pm_held && !armed);
     }
     fail=0;
-    reboot(USB_WATCH_INSERTED); assert(usb_wake_boot() && usb_wake_probe_only() && usb_wake_blocked());
+    reboot(USB_WATCH_INSERTED); assert(pmic_wake_boot() && usb_wake_probe_only() && usb_wake_blocked());
     time_us+=3000000; usb_wake_ready(); /* enumeration grace starts after startup */
     time_us+=4999000; assert(usb_wake_blocked());
     time_us+=1000; assert(!usb_wake_blocked() && usb_wake_probe_only());
@@ -74,11 +74,13 @@ int main(void)
     s_until_ms=s_poll_ms=0; supply=true;
     ulp_watch_magic=USB_WATCH_MAGIC; watch()->present=1; watch()->event=0;
     cause=ESP_SLEEP_WAKEUP_TIMER; usb_wake_boot_init();
-    assert(!usb_wake_boot()); usb_wake_poll(); assert(!usb_wake_blocked());
+    assert(!pmic_wake_boot()); usb_wake_poll(); assert(!usb_wake_blocked());
     assert(usb_wake_prepare()==ESP_OK); usb_wake_cancel();
     reboot(USB_WATCH_INSERTED); usb_wake_ready(); usb_wake_activity(); assert(!usb_wake_probe_only());
-    reboot(USB_WATCH_FAULT); assert(usb_wake_boot() && usb_wake_blocked() && !usb_wake_probe_only());
-    reset=ESP_RST_TASK_WDT; usb_wake_boot_init(); assert(!usb_wake_boot());
+    reboot(PMIC_WATCH_POWER_KEY); usb_wake_ready();
+    assert(pmic_wake_boot() && power_key_wake_boot() && !usb_wake_blocked() && !usb_wake_probe_only());
+    reboot(USB_WATCH_FAULT); assert(!power_key_wake_boot() && pmic_wake_boot() && usb_wake_blocked() && !usb_wake_probe_only());
+    reset=ESP_RST_TASK_WDT; usb_wake_boot_init(); assert(!pmic_wake_boot());
     assert(stops>0);
     puts("OK actual USB handoff: probe deadline, persistent charger, host/activity, all failures, early LP stop");
     return 0;

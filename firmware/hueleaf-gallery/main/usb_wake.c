@@ -23,7 +23,7 @@ extern const uint8_t usb_watch_bin_start[] asm("_binary_ulp_usb_watch_bin_start"
 extern const uint8_t usb_watch_bin_end[] asm("_binary_ulp_usb_watch_bin_end");
 static const char *TAG = "usb_wake";
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static bool s_boot, s_probe, s_fault, s_known, s_present, s_handoff;
+static bool s_boot, s_power_key, s_probe, s_fault, s_known, s_present, s_handoff;
 static int64_t s_until_ms, s_poll_ms;
 #ifdef CONFIG_PM_ENABLE
 static esp_pm_lock_handle_t s_pm_lock;
@@ -52,9 +52,10 @@ void usb_wake_boot_init(void)
     bool armed = esp_reset_reason() == ESP_RST_DEEPSLEEP && ulp_watch_magic == USB_WATCH_MAGIC;
     bool valid = armed && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_ULP;
     uint32_t event = valid ? watch()->event : 0;
-    s_boot = event == USB_WATCH_INSERTED || event == USB_WATCH_FAULT;
-    s_probe = s_boot && event == USB_WATCH_INSERTED;
-    s_fault = s_boot && event == USB_WATCH_FAULT;
+    s_power_key = event == PMIC_WATCH_POWER_KEY;
+    s_probe = event == USB_WATCH_INSERTED;
+    s_fault = event == USB_WATCH_FAULT;
+    s_boot = s_power_key || s_probe || s_fault;
     /* Timer/tap wakes also inherit the last sample. An already connected
      * charger is not a new insertion and must not open another probe window. */
     s_known = armed; s_present = armed && watch()->present;
@@ -62,10 +63,12 @@ void usb_wake_boot_init(void)
     /* Release RTC routing before the normal HP driver configures GPIO2/3. */
     rtc_gpio_deinit(i2c0_scl);
     rtc_gpio_deinit(i2c0_sda);
-    if (s_boot) ESP_LOGI(TAG, "wake event=%lu; keep image", (unsigned long)event);
+    if (s_power_key) ESP_LOGI(TAG, "PWR short wake; keep image");
+    else if (s_boot) ESP_LOGI(TAG, "wake event=%lu; keep image", (unsigned long)event);
     if (s_fault) ESP_LOGE(TAG, "LP I2C failed three times; remain awake for diagnosis");
 }
-bool usb_wake_boot(void) { return s_boot; }
+bool pmic_wake_boot(void) { return s_boot; }
+bool power_key_wake_boot(void) { return s_power_key; }
 void usb_wake_ready(void)
 {
     LOCK(); if (s_probe) s_until_ms = now_ms() + PROBE_MS; UNLOCK();

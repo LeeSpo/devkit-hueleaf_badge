@@ -73,17 +73,17 @@ bool remote_boot_init(bool pending)
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
     bool tap = cause == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & (1ULL << imu_irq));
     bool timer = cause == ESP_SLEEP_WAKEUP_TIMER;
-    bool usb_boot = usb_wake_boot();
+    bool pmic_boot = pmic_wake_boot();
     bool slide_due = valid && timer && s_retained.slide_due_us > 0 &&
         (int64_t)esp_rtc_get_time_us() >= s_retained.slide_due_us;
     s_cooldown_boot = valid && s_retained.cooldown && timer && !slide_due;
     /* A stray/early timer is not permission to redraw the old image. */
-    s_light = valid && (tap || usb_boot || (timer && !slide_due));
-    if (valid && (tap || usb_boot || cause == ESP_SLEEP_WAKEUP_TIMER)) {
+    s_light = valid && (tap || pmic_boot || (timer && !slide_due));
+    if (valid && (tap || pmic_boot || timer)) {
         strlcpy(s_image, s_retained.name, sizeof(s_image));
         s_missed = s_retained.missed; s_wakes = s_retained.wakes + 1;
         s_slide_due_us = s_retained.slide_due_us; s_slide_minutes = s_retained.slide_minutes;
-        s_cooldown_due_us = usb_boot ? s_retained.cooldown_due_us : 0;
+        s_cooldown_due_us = pmic_boot && !power_key_wake_boot() ? s_retained.cooldown_due_us : 0;
     }
     ESP_LOGI(TAG, "boot reset=%d wake=%d retained=%d light=%d slide_due=%d image=%s",
              esp_reset_reason(), cause, valid, s_light, slide_due, s_image);
@@ -168,9 +168,14 @@ void remote_startup_failed(void)
 }
 void remote_ready(void)
 {
-    LOCK(); s_ready = true; s_initializing = false;
+    LOCK();
+    bool wake_press = !s_ready && s_enabled && s_light && power_key_wake_boot();
+    s_ready = true; s_initializing = false;
     button_action_t action = s_local_action; s_local_action = BUTTON_NONE;
-    if (action != BUTTON_NONE) remote_policy_local_activity(&s_policy, now_ms());
+    if (wake_press || action != BUTTON_NONE) {
+        remote_policy_local_activity(&s_policy, now_ms());
+        s_success = true; s_missed = 0;
+    }
     if (!s_light && s_policy.phase == REMOTE_WAIT) s_policy.deadline_ms = now_ms() + s_policy.options.wait_ms;
     if (s_enabled) remote_policy_ready(&s_policy, now_ms());
     UNLOCK();
@@ -218,7 +223,7 @@ esp_err_t remote_init(void)
     s_started_ms = now_ms(); s_enabled = true;
     err = ble_remote_start(s_key, s_provisioned);
     if (err != ESP_OK) { s_enabled = false; s_fault = true; return err; }
-    s_initializing = !s_light || usb_wake_boot();
+    s_initializing = !s_light || pmic_wake_boot();
     if (s_cooldown_boot) s_policy.phase = REMOTE_SLEEP;
     err = remote_start();
     if (err != ESP_OK) {
@@ -461,7 +466,7 @@ esp_err_t remote_wait(void)
          * gesture reserves startup before releasing I/O, so sleep cannot cut
          * between noticing the key and initializing the gallery. */
         if (runtime_io_begin()) {
-            bool start = authenticated || usb_wake_boot() || usb_serial_jtag_is_connected();
+            bool start = authenticated || pmic_wake_boot() || usb_serial_jtag_is_connected();
             button_action_t action = BUTTON_NONE;
             if (!start) {
                 esp_err_t err = buttons_poll_wake(&action);

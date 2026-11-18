@@ -161,7 +161,7 @@ Buttons are inactive during initial boot until the first picture finishes render
 | Control | Action |
 | :--- | :--- |
 | **BOOT Short Press** | Previous image (wraps around) |
-| **Power Short Press** | Next image (wraps around) |
+| **Power Short Press** | In deep sleep: wake and keep the current image. Once the gallery is ready: next image (wraps around). |
 | **BOOT Long Press** (~1s) | Open image selection list (MonoFast black & white) |
 | **Double-Tap Frame** | Next image (requires `tap_next=1` in config) |
 | **Power Long Press** | Hardware power off (stops timer; requires manual power on) |

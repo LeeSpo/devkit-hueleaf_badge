@@ -4,7 +4,9 @@
 
 /* Before board/I2C init: stop LP accesses and consume the retained event. */
 void usb_wake_boot_init(void);
-bool usb_wake_boot(void);
+/* A validated LP wake: USB insertion, short power press or I2C fault. */
+bool pmic_wake_boot(void);
+bool power_key_wake_boot(void);
 void usb_wake_ready(void);
 void usb_wake_activity(void);
 /* Only a USB-only boot may bypass the usual battery operation window. */

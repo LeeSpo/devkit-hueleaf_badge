@@ -57,7 +57,7 @@ static size_t host_strlcpy(char *d, const char *s, size_t cap)
 
 int64_t esp_timer_get_time(void) { clock_checks++; return now_us; }
 uint64_t esp_rtc_get_time_us(void) { return 1000000000ULL + now_us; }
-bool usb_wake_boot(void) { return usb_boot; }
+bool pmic_wake_boot(void) { return usb_boot; }
 bool usb_wake_probe_only(void) { if (host) usb_probe = false; return usb_probe; }
 void usb_wake_activity(void) { usb_probe = false; }
 void usb_wake_ready(void) {}
@@ -336,7 +336,7 @@ int main(void)
     strcpy(s_retained.name,"a.bin");
     usb_boot=usb_probe=usb_block=true; cause=ESP_SLEEP_WAKEUP_ULP;
     slideshow_boot_init(); assert(slideshow_load_config()==ESP_OK);
-    assert(slideshow_usb_boot_name(previous,sizeof(previous)) && !strcmp(previous,"a.bin"));
+    assert(slideshow_pmic_boot_name(previous,sizeof(previous)) && !strcmp(previous,"a.bin"));
     assert(slideshow_start()==ESP_OK);
     assert(s_policy.deadline_ms==now_us/1000+30000);
     tick(); assert(sleeps==4 && !held && !auto_nexts);

@@ -9,7 +9,7 @@
 static int64_t time_us = 1000000, slide_remaining = -1;
 static uint64_t rtc_us = 1000000000, timer_us, wake_mask;
 static bool timer_armed, pm_locked, usb, mounted, ready, tx_pending;
-static bool usb_boot, usb_probe, usb_block;
+static bool usb_boot, usb_probe, usb_block, key_boot;
 static int usb_prepare_error;
 static bool slide_overdue;
 static int reset_reason = ESP_RST_POWERON, fail_stage, sleeps, replies, operations;
@@ -60,7 +60,8 @@ void tap_wake_release(void) {}
 esp_err_t board_sleep_prepare(void) { idle(); return fail_stage==3 ? ESP_FAIL : ESP_OK; }
 void board_sleep_release(void) {}
 bool usb_serial_jtag_is_connected(void) { return usb; }
-bool usb_wake_boot(void) { return usb_boot; }
+bool pmic_wake_boot(void) { return usb_boot || key_boot; }
+bool power_key_wake_boot(void) { return key_boot; }
 bool usb_wake_probe_only(void) { if (usb) usb_probe=false; return usb_probe; }
 void usb_wake_activity(void) { usb_probe=false; }
 void usb_wake_poll(void) {}
@@ -228,6 +229,21 @@ int main(void)
     sleep_now();
     assert(timer_us==50000000 && s_retained.cooldown && s_retained.cooldown_due_us==cooldown_end);
     usb_boot=usb_probe=false;
+    /* A deliberate PWR short press during cooldown opens a full local window
+     * without BLE authentication or replaying NEXT. */
+    __typeof__(s_retained) cooldown_state=s_retained;
+    boot_clear(); key_boot=true;
+    assert(remote_boot_init(false) && s_light && !s_cooldown_due_us);
+    assert(!strcmp(s_image,"one.bin"));
+    assert(remote_init()==ESP_OK && s_initializing && remote_wait()==ESP_OK);
+    ready=true; runtime_set_ready(true); remote_ready();
+    assert(!s_policy.authenticated && s_success && !s_missed && !local_actions);
+    assert(s_policy.local_deadline_ms==now_ms()+s_policy.options.idle_ms);
+    time_us+=(int64_t)s_policy.options.wait_ms*1000; assert(!tick());
+    time_us+=(int64_t)s_policy.options.idle_ms*1000; sleep_now();
+    assert(!s_retained.cooldown);
+    /* Independently exercise the end-of-cooldown timer. */
+    s_retained=cooldown_state; key_boot=false;
     boot_clear(); rtc_us+=50000000; cause=ESP_SLEEP_WAKEUP_TIMER;
     assert(remote_boot_init(false) && s_cooldown_boot);
     assert(remote_init()==ESP_OK); sleep_now();

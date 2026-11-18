@@ -216,7 +216,7 @@ void app_main(void)
     }
     else
 #endif
-    if (!pending && slideshow_usb_boot_name(previous, sizeof(previous)))
+    if (!pending && slideshow_pmic_boot_name(previous, sizeof(previous)))
         err = gallery_restore_retained(previous);
     else if (!pending && slideshow_tap_boot_name(previous, sizeof(previous)))
         err = gallery_restore_retained(previous);

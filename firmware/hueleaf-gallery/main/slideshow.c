@@ -39,7 +39,7 @@ static slideshow_policy_t s_policy = { .interval_min = SLIDESHOW_DEFAULT_MIN };
 static slideshow_action_t s_action = SLIDE_OFF;
 static bool s_loaded, s_timer_boot, s_scheduled_boot, s_tap_boot, s_tap_wake;
 static uint32_t s_boot_minutes;
-static bool s_usb_boot;
+static bool s_pmic_boot;
 static int64_t s_boot_due_us;
 static char s_boot_name[GALLERY_NAME_MAX];
 static TaskHandle_t s_task;
@@ -58,9 +58,9 @@ void slideshow_boot_init(void)
     s_timer_boot = valid && cause == ESP_SLEEP_WAKEUP_TIMER;
     s_tap_boot = valid && cause == ESP_SLEEP_WAKEUP_EXT1 && s_retained.tap_wake == 1 &&
                  (esp_sleep_get_ext1_wakeup_status() & (1ULL << imu_irq));
-    s_usb_boot = valid && usb_wake_boot();
+    s_pmic_boot = valid && pmic_wake_boot();
     s_boot_due_us = valid ? s_retained.due_us : 0;
-    if (s_timer_boot || s_tap_boot || s_usb_boot) {
+    if (s_timer_boot || s_tap_boot || s_pmic_boot) {
         s_boot_minutes = s_retained.minutes;
         memcpy(s_boot_name, s_retained.name, sizeof(s_boot_name));
     }
@@ -121,7 +121,7 @@ esp_err_t slideshow_load_config(void)
     free(buf);
     LOCK();
     slideshow_policy_init(&s_policy, enabled, minutes, now_ms(), false);
-    if ((s_tap_boot || s_usb_boot || s_timer_boot) && minutes == s_boot_minutes && s_boot_due_us > 0)
+    if ((s_tap_boot || s_pmic_boot || s_timer_boot) && minutes == s_boot_minutes && s_boot_due_us > 0)
         s_policy.deadline_ms = now_ms() + (s_boot_due_us - (int64_t)esp_rtc_get_time_us()) / 1000;
     s_policy.usb = enabled && usb_serial_jtag_is_connected();
     s_policy.fault = err != ESP_OK;
@@ -161,10 +161,10 @@ bool slideshow_tap_boot_name(char *name, size_t cap)
     return retained;
 }
 
-bool slideshow_usb_boot_name(char *name, size_t cap)
+bool slideshow_pmic_boot_name(char *name, size_t cap)
 {
     LOCK();
-    bool retained = s_usb_boot && s_loaded && s_policy.enabled && !s_policy.fault &&
+    bool retained = s_pmic_boot && s_loaded && s_policy.enabled && !s_policy.fault &&
                     s_policy.interval_min == s_boot_minutes;
     UNLOCK();
     if (retained) strlcpy(name, s_boot_name, cap);
@@ -412,9 +412,9 @@ static void slideshow_task(void *arg)
 
 esp_err_t slideshow_start(void)
 {
-    bool usb_probe = usb_wake_boot() && usb_wake_probe_only();
+    bool usb_probe = usb_wake_probe_only();
     LOCK();
-    if (!s_timer_boot && !s_tap_boot && !s_usb_boot && !remote_light_boot())
+    if (!s_timer_boot && !s_tap_boot && !s_pmic_boot && !remote_light_boot())
         s_policy.deadline_ms = now_ms() + (int64_t)s_policy.interval_min * 60000;
     s_policy.awake_until_ms = now_ms() + (s_scheduled_boot || usb_probe ? 0 : SLIDESHOW_WINDOW_MS);
     UNLOCK();
