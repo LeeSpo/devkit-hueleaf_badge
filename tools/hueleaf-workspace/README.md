@@ -94,7 +94,7 @@ Android 源码独立位于 [`android/hueleaf-remote`](../../android/hueleaf-remo
 ./tools/hueleaf-workspace/hueleaf.sh workspace
 ```
 
-`setup-dev.sh` 准备 ESP-IDF v5.5.4 和 Python 3.12。v2 默认且仅构建蓝牙遥控版，拒绝 `HUELEAF_REMOTE=0`；复现传统版需切到归档源码。`remote-v1` 是兼容保留的布局标识，与固件 2.x 版本号无关。源码构建保留已有分支/项目/SDK/布局隔离及严格来源检查。旧工作区入口可继续转发到 `hueleaf-local.sh`；其 `install` 仍安装当前源码构建，与公开入口的 `install 标签或文件` 区分。
+`setup-dev.sh` 准备 ESP-IDF v5.5.4 和 Python 3.12。v2 默认且仅构建蓝牙遥控版，拒绝 `HUELEAF_REMOTE=0`；复现传统版需切到归档源码。`remote-v1` 是兼容保留的布局标识，与固件 2.x 版本号无关。源码构建保留已有分支/项目/SDK/布局隔离及严格来源检查。`./tools/hueleaf-workspace/hueleaf-local.sh install` 安装当前源码构建，与公开入口 `hueleaf.sh install 标签或文件` 区分。
 
 从已构建输出生成新发布附件：
 

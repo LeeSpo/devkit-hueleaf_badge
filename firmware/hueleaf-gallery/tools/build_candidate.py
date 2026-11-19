@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build an isolated candidate and bind binaries to the exact source tree.
 
-source local/bin/dev-env.sh
+# From firmware/hueleaf-gallery/:
+source ../../tools/hueleaf-workspace/dev-env.sh
 python tools/build_candidate.py --build-dir /absolute/build/path
 python tools/build_candidate.py --check /absolute/build/path
 """

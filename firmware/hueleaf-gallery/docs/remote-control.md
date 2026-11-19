@@ -64,14 +64,14 @@ TF/屏幕共享 SPI2：每块读卡前释放 panel SPI 锁，读后重新获取�
 ## 构建（工作区根目录）
 
 ```bash
-source local/bin/dev-env.sh
+source devkit-hueleaf_base/tools/hueleaf-workspace/dev-env.sh
 python devkit-hueleaf_base/firmware/hueleaf-gallery/tools/build_candidate.py --remote \
   --build-dir "$PWD/local/builds/remote-control/gallery/v5.5.4"
 bash devkit-hueleaf_base/firmware/hueleaf-gallery/tools/package.sh \
   "$PWD/local/builds/remote-control/gallery/v5.5.4" "$PWD/local/artifacts/remote-v1-candidate"
 ```
 
-也可运行 `./local/bin/hueleaf-local.sh build`，或在仓库根目录执行 `./tools/hueleaf-workspace/hueleaf.sh build`；v2 固件统一构建蓝牙遥控版。使用新的输出目录，打包时会自动校验来源与产物。
+也可在仓库根目录执行 `./tools/hueleaf-workspace/hueleaf.sh build`；v2 固件统一构建蓝牙遥控版。使用新的输出目录，打包时会自动校验来源与产物。
 安装器路径在产物install/flash_install.py；首次加`--migrate-replace-stock --backup-dir "$PWD/local/backups"`。
 备份恢复与断电风险见[布局与迁移](flash-layout.md)。不要用裸idf flash迁移。
 
