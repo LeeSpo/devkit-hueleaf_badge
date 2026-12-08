@@ -8,7 +8,8 @@
 
 static int64_t time_us = 1000000, slide_remaining = -1;
 static uint64_t rtc_us = 1000000000, timer_us, wake_mask;
-static bool timer_armed, pm_locked, usb, mounted, ready, tx_pending;
+static bool timer_armed, usb, mounted, ready, tx_pending;
+static unsigned pm_locked; /* IDF PM locks count references. */
 static bool usb_boot, usb_probe, usb_block, key_boot;
 static int usb_prepare_error;
 static bool slide_overdue;
@@ -23,6 +24,7 @@ static button_action_t wake_action;
 static int wake_poll_error, local_actions;
 static bool stop_wait;
 static button_action_t last_action;
+static int saved_enabled = -1;
 
 esp_err_t buttons_poll_wake(button_action_t *action)
 {
@@ -51,10 +53,10 @@ esp_err_t esp_sleep_disable_wakeup_source(esp_sleep_wakeup_cause_t c)
 void esp_deep_sleep_start(void)
 { assert(!timer_armed || timer_us!=200000); assert(pm_locked); sleeps++; longjmp(escape,1); }
 esp_err_t esp_pm_lock_create(int t,int n,const char *name,esp_pm_lock_handle_t *out)
-{ assert(t==ESP_PM_NO_LIGHT_SLEEP); (void)n;(void)name; *out=&pm_locked; return ESP_OK; }
-esp_err_t esp_pm_lock_acquire(esp_pm_lock_handle_t l) { assert(l && !pm_locked); pm_locked=true; return ESP_OK; }
-esp_err_t esp_pm_lock_release(esp_pm_lock_handle_t l) { assert(l && pm_locked); pm_locked=false; return ESP_OK; }
-esp_err_t esp_pm_configure(const esp_pm_config_t *c) { assert(c->light_sleep_enable); idle(); return ESP_OK; }
+{ assert(t==ESP_PM_NO_LIGHT_SLEEP); (void)n;(void)name; *out=(void *)&pm_locked; return ESP_OK; }
+esp_err_t esp_pm_lock_acquire(esp_pm_lock_handle_t l) { assert(l); pm_locked++; return ESP_OK; }
+esp_err_t esp_pm_lock_release(esp_pm_lock_handle_t l) { assert(l && pm_locked); pm_locked--; return ESP_OK; }
+esp_err_t esp_pm_configure(const esp_pm_config_t *c) { assert(c->light_sleep_enable && pm_locked == 1); idle(); return ESP_OK; }
 esp_err_t tap_wake_prepare(void) { idle(); return fail_stage==1 ? ESP_ERR_NOT_FINISHED : ESP_OK; }
 void tap_wake_release(void) {}
 esp_err_t board_sleep_prepare(void) { idle(); return fail_stage==3 ? ESP_FAIL : ESP_OK; }
@@ -124,9 +126,17 @@ esp_err_t nvs_open_from_partition(const char *p,const char *n,int mode,nvs_handl
 { (void)p;(void)n;(void)mode; *h=1; return ESP_OK; }
 esp_err_t nvs_get_blob(nvs_handle_t h,const char *k,void *p,size_t *n)
 { (void)h;(void)k;(void)p;(void)n; return ESP_ERR_NOT_FOUND; }
-esp_err_t nvs_get_u8(nvs_handle_t h,const char *k,uint8_t *v) { (void)h;(void)k;(void)v; return ESP_ERR_NOT_FOUND; }
+esp_err_t nvs_get_u8(nvs_handle_t h, const char *k, uint8_t *v)
+{
+    (void)h;
+    assert(!strcmp(k, "enabled"));
+    if (saved_enabled < 0) return ESP_ERR_NOT_FOUND;
+    *v = (uint8_t)saved_enabled;
+    return ESP_OK;
+}
 esp_err_t nvs_set_blob(nvs_handle_t h,const char *k,const void *p,size_t n) { (void)h;(void)k;(void)p;(void)n; return ESP_OK; }
-esp_err_t nvs_set_u8(nvs_handle_t h,const char *k,uint8_t v) { (void)h;(void)k;(void)v; return ESP_OK; }
+esp_err_t nvs_set_u8(nvs_handle_t h, const char *k, uint8_t v)
+{ (void)h; assert(!strcmp(k, "enabled")); saved_enabled = v; return ESP_OK; }
 esp_err_t nvs_erase_key(nvs_handle_t h,const char *k) { (void)h;(void)k; return ESP_OK; }
 esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
 void nvs_close(nvs_handle_t h) { (void)h; }
@@ -144,6 +154,7 @@ static void sleep_now(void)
 }
 static void boot_clear(void)
 {
+    pm_locked=0; s_usb_awake=false;
     s_enabled=s_ready=s_initializing=s_success=s_fault=s_tx_wait=false;
     s_light=s_cooldown_boot=false; s_slide_due_us=0; s_image[0]=0;
     s_local_action=BUTTON_NONE;
@@ -153,7 +164,15 @@ static void boot_clear(void)
 int main(void)
 {
     assert(!remote_boot_init(false)); assert(remote_init()==ESP_OK);
+    /* A cold boot waiting for TF must not lose USB to tickless idle, even
+     * before the first SOF and after the normal discovery deadline. */
+    time_us+=60000000; timer_armed=false;
+    assert(!ready && !usb && !tick()); idle();
+    assert(pm_locked==1 && !timer_armed);
+    usb=true; assert(!tick() && pm_locked==1);
     ready=true; runtime_set_ready(true); runtime_publish_gallery(0,1,"one.bin",false); remote_ready();
+    assert(!tick() && pm_locked==1); /* TF inserted: active host still protected */
+    usb=false; assert(!tick() && !pm_locked);
     assert(remote_connected() && remote_authenticate());
     remote_disconnected(); time_us+=10000000;
     timer_armed=true; timer_us=200000; /* leaked automatic light-sleep timer */
@@ -255,9 +274,9 @@ int main(void)
     assert(remote_init()==ESP_OK && s_initializing);
     assert(remote_wait()==ESP_OK); /* no host yet: enumeration needs proto_start */
     ready=true; runtime_set_ready(true); remote_ready();
-    assert(!tick() && !s_fault);
+    assert(!tick() && !s_fault && pm_locked==1); /* probing before first SOF */
     usb_block=false; usb=true;
-    assert(!tick() && !usb_wake_probe_only());
+    assert(!tick() && !usb_wake_probe_only() && pm_locked==1);
     usb=false; usb_probe=true;
     s_policy.phase=REMOTE_WAIT; s_missed=0;
     s_policy.options.cooldown_after=3;
@@ -305,6 +324,15 @@ int main(void)
     assert(remote_wait()==ESP_OK && s_fault && s_initializing);
     assert(!tick());
     wake_poll_error=ESP_OK;
+
+    /* USB can disable remote management for the next v2 boot. */
+    usb = true;
+    const uint8_t disable[] = {4, 0};
+    assert(remote_configure(disable, sizeof(disable)) == ESP_OK);
+    boot_clear();
+    assert(remote_init() == ESP_OK && !remote_managed());
+    assert(remote_start() == ESP_OK && !s_task && !pm_locked && !tick());
+
     puts("OK actual remote lifecycle: stale timer, PM exclusion, 10 reconnects, no-op ACK/completion, scheduled wake, corruption/OTA and failure guards");
     return 0;
 }

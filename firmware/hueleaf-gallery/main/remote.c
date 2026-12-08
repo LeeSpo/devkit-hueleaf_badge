@@ -51,6 +51,18 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task;
 static QueueHandle_t s_commands;
 static esp_pm_lock_handle_t s_sleep_lock;
+static bool s_usb_awake;
+
+/* The C5 USB PHY cannot enumerate reliably across automatic light sleep.
+ * Take one reference before enabling tickless PM, then let only the remote
+ * task manage it. Deep-sleep preparation owns its own reference. */
+static esp_err_t usb_keep_awake(bool needed)
+{
+    if (needed == s_usb_awake) return ESP_OK;
+    esp_err_t err = needed ? esp_pm_lock_acquire(s_sleep_lock) : esp_pm_lock_release(s_sleep_lock);
+    if (err == ESP_OK) s_usb_awake = needed;
+    return err;
+}
 static uint8_t s_key[32];
 static bool s_provisioned;
 static button_action_t s_local_action;
@@ -215,6 +227,8 @@ esp_err_t remote_init(void)
     s_commands = xQueueCreate(1, sizeof(command_t));
     if (!s_commands) { s_fault = true; return ESP_ERR_NO_MEM; }
     err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "remote_sleep", &s_sleep_lock);
+    if (err != ESP_OK) { s_fault = true; return err; }
+    err = usb_keep_awake(true);
     if (err != ESP_OK) { s_fault = true; return err; }
     esp_pm_config_t pm = {.max_freq_mhz=240, .min_freq_mhz=40, .light_sleep_enable=true};
     err = esp_pm_configure(&pm);
@@ -439,19 +453,24 @@ static void execute(const command_t *cmd)
 }
 static bool tick(void)
 {
-    if (!s_enabled || s_fault) return false;
+    if (!s_enabled) return false;
+    if (s_fault) { (void)usb_keep_awake(true); return false; }
     if (now_ms() - s_started_ms >= 3000) ble_remote_slow();
     usb_wake_poll();
     bool blocked = usb_wake_blocked();
     bool probe = usb_wake_probe_only();
     runtime_snapshot_t snap; runtime_snapshot(&snap);
     LOCK(); bool initializing = s_initializing; UNLOCK();
+    bool host = usb_serial_jtag_is_connected();
+    if (usb_keep_awake(initializing || blocked || host) != ESP_OK) {
+        remote_startup_failed(); return false;
+    }
     bool busy = blocked || initializing || snap.slideshow_fault || tf_card_has_fault() || snap.display || snap.storage || snap.session || snap.file_upload || s_tx_wait || runtime_remote_operation_pending() || ble_remote_pending();
     LOCK();
     if (probe && !blocked && !s_policy.connected) s_policy.phase = REMOTE_SLEEP;
     if (!s_ready && !s_policy.connected && s_slide_due_us && (int64_t)esp_rtc_get_time_us() >= s_slide_due_us)
         s_policy.phase = REMOTE_SLEEP;
-    bool due = remote_policy_step(&s_policy, now_ms(), busy, usb_serial_jtag_is_connected());
+    bool due = remote_policy_step(&s_policy, now_ms(), busy, host);
     UNLOCK();
     if (due) return enter_sleep();
     return false;
