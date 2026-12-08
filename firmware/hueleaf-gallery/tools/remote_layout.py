@@ -1,5 +1,6 @@
 """Shared, strict remote-v1 layout contract (no device I/O)."""
 LAYOUT_ID = "remote-v1"
+APP_PROJECT_NAME = "hueleaf_remote_v1"
 ENTRIES = [("nvs", 1, 2, 0x9000, 0x6000), ("phy_init", 1, 1, 0xF000, 0x1000),
            ("otadata", 1, 0, 0x10000, 0x2000), ("remote_nvs", 1, 2, 0x12000, 0xE000),
            ("ota_0", 0, 0x10, 0x20000, 0x1F0000), ("ota_1", 0, 0x11, 0x210000, 0x1F0000)]

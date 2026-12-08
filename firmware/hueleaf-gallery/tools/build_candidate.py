@@ -72,20 +72,24 @@ def check(build):
     expected = {"0x2000": "bootloader/bootloader.bin", "0x8000": "partition_table/partition-table.bin",
                 "0x180000": "otadata_ota0.bin", "0x190000": "hueleaf_gallery.bin"}
     args = json.loads((build / "flasher_args.json").read_text())
-    if record.get("layout_id") == "remote-v1":
-        from remote_layout import FLASH_FILES
+    remote = record.get("layout_id") == "remote-v1"
+    if remote:
+        from remote_layout import APP_PROJECT_NAME, FLASH_FILES
+
         expected = FLASH_FILES
         app = (build / "hueleaf_gallery.bin").read_bytes()
-        if app[80:112].split(b"\0", 1)[0] != b"hueleaf_remote_v1":
+        if app[80:112].split(b"\0", 1)[0] != APP_PROJECT_NAME.encode("ascii"):
             raise RuntimeError("App layout identifier mismatch")
     if args["flash_files"] != expected:
         raise RuntimeError("Unexpected write layout; factory preservation cannot be confirmed")
-    if (build / "hueleaf_gallery.bin").stat().st_size > (0x1F0000 if record.get("layout_id") == "remote-v1" else 0xB0000):
+    if (build / "hueleaf_gallery.bin").stat().st_size > (0x1F0000 if remote else 0xB0000):
         raise RuntimeError("App exceeds OTA slot")
     return record
 
 
 def main():
+    from remote_layout import APP_PROJECT_NAME, LAYOUT_ID
+
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--build-dir", type=Path, default=PROJECT / "build")
     p.add_argument("--check", type=Path)
@@ -113,19 +117,19 @@ def main():
     subprocess.run([sys.executable, str(idf), "-C", str(PROJECT), "-B", str(build),
                     "-D", "SDKCONFIG=" + str(config), "-D", "HL_REMOTE_BUILD=ON", "build"], check=True)
     for extension in ("bin", "elf", "map"):
-        shutil.copy2(build / ("hueleaf_remote_v1." + extension), build / ("hueleaf_gallery." + extension))
+        shutil.copy2(build / f"{APP_PROJECT_NAME}.{extension}", build / f"hueleaf_gallery.{extension}")
     # Keep installation contract stable while ESP descriptor project_name identifies layout.
     flash = json.loads((build / "flasher_args.json").read_text())
     for address, filename in flash["flash_files"].items():
-        if filename == "hueleaf_remote_v1.bin": flash["flash_files"][address] = "hueleaf_gallery.bin"
-    if flash.get("app", {}).get("file") == "hueleaf_remote_v1.bin": flash["app"]["file"] = "hueleaf_gallery.bin"
+        if filename == f"{APP_PROJECT_NAME}.bin": flash["flash_files"][address] = "hueleaf_gallery.bin"
+    if flash.get("app", {}).get("file") == f"{APP_PROJECT_NAME}.bin": flash["app"]["file"] = "hueleaf_gallery.bin"
     (build / "flasher_args.json").write_text(json.dumps(flash, indent=2) + "\n")
     if fingerprint() != before:
         raise RuntimeError("Source changed during build; no provenance generated")
     desc = json.loads((build / "project_description.json").read_text())
     if Path(desc["project_path"]).resolve() != PROJECT:
         raise RuntimeError("Build describes another project")
-    record = {"layout_id": "remote-v1", "source": str(SOURCE), "branch": git("branch", "--show-current").decode().strip(),
+    record = {"layout_id": LAYOUT_ID, "source": str(SOURCE), "branch": git("branch", "--show-current").decode().strip(),
               "base_commit": git("rev-parse", "HEAD").decode().strip(),
               "dirty": bool(git("status", "--porcelain")), "source_sha256": before,
               "firmware_version": (PROJECT / "main/version.h").read_text().split('"')[1],

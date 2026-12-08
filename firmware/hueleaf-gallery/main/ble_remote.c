@@ -13,8 +13,10 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include "mbedtls/md.h"
 
-#define UUID(n) BLE_UUID128_INIT(0x01,0xa0,0x00,0x90,0x1f,0x6e,0xf8,0x9a,0x84,0x4d,0x8f,0x6c,n,0x00,0x51,0x8f)
-static const ble_uuid128_t service_uuid = UUID(1), rx_uuid = UUID(2), tx_uuid = UUID(3), challenge_uuid = UUID(4);
+static const ble_uuid128_t service_uuid = BLE_UUID128_INIT(REMOTE_UUID_BYTES(REMOTE_SERVICE_ID));
+static const ble_uuid128_t rx_uuid = BLE_UUID128_INIT(REMOTE_UUID_BYTES(REMOTE_RX_ID));
+static const ble_uuid128_t tx_uuid = BLE_UUID128_INIT(REMOTE_UUID_BYTES(REMOTE_TX_ID));
+static const ble_uuid128_t challenge_uuid = BLE_UUID128_INIT(REMOTE_UUID_BYTES(REMOTE_CHALLENGE_ID));
 static uint8_t s_key[32], s_challenge[32], s_rx[REMOTE_MESSAGE_MAX], s_addr_type;
 static size_t s_rx_len;
 static uint8_t s_rx_seq, s_rx_stream;

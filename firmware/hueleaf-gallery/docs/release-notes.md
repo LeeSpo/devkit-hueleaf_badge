@@ -27,7 +27,7 @@ HueLeaf 固件迎来 v2.0 重大架构升级，全面转向低功耗蓝牙（BLE
 
 ## 验证与安装
 
-本版需完成主机回归、ESP-IDF v5.5.4 构建、安装包来源及 SHA256 校验。设备安装前保留完整 4 MiB 备份，并按 real_hw_test.md 的 1.5.0 检查项验收；未完成真机验收前，不宣称新版固件已通过实机验证。
+本版需完成主机回归、ESP-IDF v5.5.4 构建、安装包来源及 SHA256 校验。设备安装前保留完整 4 MiB 备份。
 
 使用带 manifest、SHA256SUMS 和配套安装器的候选包，运行 install/flash_install.py 并指定 local/backups。安装前校验工件和安全 eFuse，不覆盖原厂 App，不擦除 NVS。请同时更新电脑端程序并刷新浏览器。
 
@@ -62,4 +62,4 @@ Windows 将串口替换为 COM5 等实际端口。安装器先验证文件、安
 
 发布前运行 Python/GUI 与 C 主机回归测试，并使用 ESP-IDF 5.5.4 构建、校验分区与安装包 SHA256。
 
-基线 dev b7a1ee9 已完成启动、两张 TF 图片识别、首图刷新及 MonoFast 配置读取验证。2026-11-06，用户确认本版已实机验证可用。后续回归可参考 real_hw_test.md。
+基线 dev b7a1ee9 已完成启动、两张 TF 图片识别、首图刷新及 MonoFast 配置读取验证。2026-11-06，用户确认本版已实机验证可用。后续回归可参考 [remote-validation.md](remote-validation.md)。

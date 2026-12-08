@@ -12,6 +12,8 @@
 |ota_0|0x20000|0x1F0000|
 |ota_1|0x210000|0x1F0000|
 
+构建以 `partitions.remote.csv` 为准，上表与之一致。
+
 首次迁移须显式 `--migrate-replace-stock`，安装器先读取只读 eFuse 安全状态，
 保存全 4 MiB 备份和 SHA256，再核对旧分区 NVS/PHY 边界。未知布局拒绝自动迁移。
 迁移擦除 0x10000..0x400000，保留 NVS/PHY；写入新 bootloader、分区表、OTA 元数据、App。

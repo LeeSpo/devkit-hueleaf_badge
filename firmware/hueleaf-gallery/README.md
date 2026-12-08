@@ -27,6 +27,8 @@
 ./tools/hueleaf-workspace/hueleaf.sh test
 ```
 
+当前检出的源码用 `./tools/hueleaf-workspace/hueleaf-local.sh install` 安装，与公开入口 `hueleaf.sh install 标签或文件` 区分。
+
 ### 2. 基于 ESP-IDF 直接构建
 若本机已配置 ESP-IDF v5.5.4 开发环境（`source $IDF_PATH/export.sh`），可在本目录下直接调用打包工具：
 
@@ -41,7 +43,7 @@ bash tools/package.sh /path/to/build /path/to/output
 
 ## 💾 Flash 分区布局（4 MiB, remote-v1）
 
-HueLeaf v2 固件使用独立分区布局，回收原厂应用分区以提供充足的空间存放双槽 OTA 应用与蓝牙凭据：
+HueLeaf v2 固件使用独立分区布局，回收原厂应用分区以提供充足的空间存放双槽 OTA 应用与蓝牙凭据。构建以 `partitions.remote.csv` 为准，下表与之一致：
 
 | 分区名称 | 偏移地址 | 大小 | 用途说明 |
 | :--- | :--- | :--- | :--- |
@@ -59,5 +61,5 @@ HueLeaf v2 固件使用独立分区布局，回收原厂应用分区以提供充
 
 - **系统使用**：[根目录说明文档](../../README.md) · [电脑 GUI 与传图工具](../../tools/hueleaf-push/README.md) · [Android 遥控端](../../android/hueleaf-remote/README.md)
 - **协议与通信**：[BLE 蓝牙通信协议](docs/ble-protocol.md) · [遥控与休眠调度流程](docs/remote-control.md) · [Flash 分区与迁移指南](docs/flash-layout.md)
-- **测试与验证**：[真机功能验证清单](docs/real_hw_test.md) · [蓝牙遥控真实验收记录](docs/remote-validation.md)
-- **版本策略**：[分支与版本归档说明](docs/branches.md)
+- **测试与验证**：[蓝牙遥控真实验收记录](docs/remote-validation.md) · [USB 唤醒](docs/usb-wake.md) · [黑白局部刷新](docs/mono-partial-refresh.md) · [显示刷新实验](docs/refresh-lab.md)
+- **版本策略**：[分支与版本归档说明](docs/branches.md) · [发布记录](docs/release-notes.md)

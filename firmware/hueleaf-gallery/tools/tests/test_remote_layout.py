@@ -1,4 +1,4 @@
-import importlib.util
+import csv
 from pathlib import Path
 import sys
 import pytest
@@ -15,6 +15,31 @@ def test_full_flash_layout_alignment_no_factory():
     assert all(e[3] % (0x10000 if e[1] == 0 else 0x1000) == 0 for e in R.ENTRIES)
     assert not any(e[1:3] == (0, 0) for e in R.ENTRIES)
     assert R.migration_allowed([(*entry, 0) for entry in R.ENTRIES])
+
+
+def test_build_and_installer_keep_the_installed_remote_layout():
+    project = TOOLS.parent
+    expected = [
+        ("nvs", 1, 2, 0x9000, 0x6000),
+        ("phy_init", 1, 1, 0xF000, 0x1000),
+        ("otadata", 1, 0, 0x10000, 0x2000),
+        ("remote_nvs", 1, 2, 0x12000, 0xE000),
+        ("ota_0", 0, 0x10, 0x20000, 0x1F0000),
+        ("ota_1", 0, 0x11, 0x210000, 0x1F0000),
+    ]
+    types = {"data": 1, "app": 0}
+    subtypes = {"ota": 0, "phy": 1, "nvs": 2, "ota_0": 0x10, "ota_1": 0x11}
+    with (project / "partitions.remote.csv").open() as source:
+        table = csv.reader(line for line in source if line.strip() and not line.lstrip().startswith("#"))
+        entries = []
+        for row in table:
+            name, kind, subtype, offset, size, flags = map(str.strip, row)
+            assert not flags, f"{name}: new flags could break existing flash"
+            entries.append((name, types[kind], subtypes[subtype], int(offset, 0), int(size, 0)))
+    assert entries == expected == R.ENTRIES
+    assert R.LAYOUT_ID == "remote-v1"
+    assert R.APP_PROJECT_NAME == "hueleaf_remote_v1"
+    assert f"project({R.APP_PROJECT_NAME})" in (project / "CMakeLists.txt").read_text().splitlines()
 
 
 def test_reject_unknown_overlapping_or_encrypted_migration():

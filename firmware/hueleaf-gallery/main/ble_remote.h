@@ -3,10 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
-#define REMOTE_SERVICE_UUID "8f510001-6c8f-4d84-9af8-6e1f9000a001"
-#define REMOTE_RX_UUID "8f510002-6c8f-4d84-9af8-6e1f9000a001"
-#define REMOTE_TX_UUID "8f510003-6c8f-4d84-9af8-6e1f9000a001"
-#define REMOTE_CHALLENGE_UUID "8f510004-6c8f-4d84-9af8-6e1f9000a001"
+#define REMOTE_UUID_BYTES(id) 0x01,0xa0,0x00,0x90,0x1f,0x6e,0xf8,0x9a,0x84,0x4d,0x8f,0x6c,id,0x00,0x51,0x8f
+#define REMOTE_SERVICE_ID 1
+#define REMOTE_RX_ID 2
+#define REMOTE_TX_ID 3
+#define REMOTE_CHALLENGE_ID 4
 #define REMOTE_MESSAGE_MAX 512
 /* Wire: version=1, op, request u16 LE, payload. Transport fragments below. */
 enum { REMOTE_AUTHENTICATE=1, REMOTE_STATUS=2, REMOTE_LIST=3,

@@ -57,4 +57,3 @@ git switch dev
 
 1. 记录 `origin/dev` 的提交 SHA，从该提交对应的 Actions 工件或本地构建取 `dist/install/`，两板都跑 `flash_install`（写入前自动预检备份）。
 2. 板 A：TF 根目录 `hueleaf.cfg` 写 `mono_fast=1`；板 B：写 `mono_fast=0`，两板均重启。设置会保存在 NVS，不能靠删除配置行恢复默认。
-3. 按 [real_hw_test.md](real_hw_test.md) 勾选并填结果表。

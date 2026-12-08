@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""HueLeaf first install (Linux/macOS/Windows).
-Usage: flash_install.py PORT [--backup-dir DIRECTORY] [--skip-backup | --force-backup]
-Runs hl_preflight (full backup + stock-app size check) BEFORE writing; writes
-bootloader, partition table, otadata(ota_0) and the gallery app only if it
-passes. Never touches 0x10000 (stock app) or NVS.
-Backups: first install / layout migration always takes a new full backup.
-When the layout is already ours, a verified backup of the same chip younger
-than hl_preflight.BACKUP_REUSE_HOURS is reused; --force-backup takes a new one,
---skip-backup takes none."""
+"""Install a HueLeaf candidate package after validating its files and the device."""
 import argparse
 import hashlib
 import json
@@ -31,7 +23,8 @@ def validate_package():
     remote = record.get("layout_id") == "remote-v1"
     limits = dict(PAYLOAD_LIMITS)
     if remote:
-        from remote_layout import matches
+        from remote_layout import APP_PROJECT_NAME, matches
+
         if not matches(hl_preflight.parse_ptable((Path(here) / "partition-table.bin").read_bytes())):
             raise ValueError("remote-v1 partition mismatch")
         limits["gallery_ota0.bin"] = 0x1F0000
@@ -43,7 +36,7 @@ def validate_package():
         if name in limits and not 0 < path.stat().st_size <= limits[name]:
             raise ValueError("安装镜像尺寸超出写入范围：" + name)
     app = (Path(here) / "gallery_ota0.bin").read_bytes()
-    if remote and app[80:112].split(b"\0", 1)[0] != b"hueleaf_remote_v1":
+    if remote and app[80:112].split(b"\0", 1)[0] != APP_PROJECT_NAME.encode("ascii"):
         raise ValueError("App layout identifier mismatch")
     if hl_preflight.app_image_size(app) != len(app):
         raise ValueError("相册镜像长度不合法")
@@ -53,6 +46,7 @@ def validate_package():
 
 def install_remote(args, backup_dir):
     from remote_layout import matches, migration_allowed
+
     mac = hl_preflight.check_security(args.port)
     try:
         table = hl_preflight.parse_ptable(hl_preflight.read_live(args.port, 0x8000, 0x1000))
@@ -108,7 +102,9 @@ def main(argv=None):
     backup.add_argument("--force-backup", action="store_true",
                         help="Always take a new full backup instead of reusing a recent one")
     parser.add_argument("--preflight-only", action="store_true", help="Backup/check only, no erase or write")
-    parser.add_argument("--migrate-replace-stock", action="store_true", help="Explicitly replace stock layout after full backup")
+    parser.add_argument("--migrate-replace-stock", action="store_true",
+                        help="After a full backup, erase the application area and migrate. "
+                             "On a remote-v1 device this also erases BLE bonds.")
     args = parser.parse_args(argv)
     try:
         record = validate_package()

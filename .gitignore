@@ -7,3 +7,6 @@ sdkconfig.old
 
 # New-format release assets (CI/local packaging)
 /release-assets/
+
+# Workspace-only tooling, artifacts and device backups
+/local/

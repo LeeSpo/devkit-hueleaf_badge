@@ -260,7 +260,7 @@ HueLeaf v2 固件原生支持 BLE 低功耗蓝牙遥控：
 
 - **固件开发与分区说明**：[firmware/hueleaf-gallery/README.md](firmware/hueleaf-gallery/README.md)
 - **蓝牙协议与休眠规范**：[firmware/hueleaf-gallery/docs/ble-protocol.md](firmware/hueleaf-gallery/docs/ble-protocol.md) · [remote-control.md](firmware/hueleaf-gallery/docs/remote-control.md)
-- **真机验收与测试清单**：[firmware/hueleaf-gallery/docs/real_hw_test.md](firmware/hueleaf-gallery/docs/real_hw_test.md)
+- **真机验收记录**：[firmware/hueleaf-gallery/docs/remote-validation.md](firmware/hueleaf-gallery/docs/remote-validation.md)
 - **分支与历史版本归档**：[firmware/hueleaf-gallery/docs/branches.md](firmware/hueleaf-gallery/docs/branches.md)
 - **上游原始仓库**：[osptek/devkit-hueleaf_base](https://github.com/osptek/devkit-hueleaf_base)
 

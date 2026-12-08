@@ -260,7 +260,7 @@ Full schematics: [hardware/HueLeaf_Base_Schematic_V1.0.pdf](hardware/HueLeaf_Bas
 
 - **Firmware Architecture & Partitions**: [firmware/hueleaf-gallery/README.md](firmware/hueleaf-gallery/README.md)
 - **BLE Protocol & Sleep Flow**: [firmware/hueleaf-gallery/docs/ble-protocol.md](firmware/hueleaf-gallery/docs/ble-protocol.md) · [remote-control.md](firmware/hueleaf-gallery/docs/remote-control.md)
-- **Hardware Validation Checklist**: [firmware/hueleaf-gallery/docs/real_hw_test.md](firmware/hueleaf-gallery/docs/real_hw_test.md)
+- **Hardware Validation Record**: [firmware/hueleaf-gallery/docs/remote-validation.md](firmware/hueleaf-gallery/docs/remote-validation.md)
 - **Branch and Release Archive**: [firmware/hueleaf-gallery/docs/branches.md](firmware/hueleaf-gallery/docs/branches.md)
 - **Upstream Repository**: [osptek/devkit-hueleaf_base](https://github.com/osptek/devkit-hueleaf_base)
 
