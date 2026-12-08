@@ -135,7 +135,7 @@ int main(void) {
     gallery_boot_init(true);
     assert(gallery_restore_retained(s_names[2]) == ESP_OK && s_cur == 2 && shows == before);
     assert(frame_ok == ok_before + 1 && !s_force && !strcmp(saved_name, persisted_before));
-    assert(gallery_restore_retained("missing.bin") == ESP_OK && shows == before + 1);
+    assert(gallery_restore_retained("missing.bin") == ESP_OK && s_cur == 2 && shows == before + 1);
     int old_cur = s_cur;
     display_result=ESP_FAIL;
     assert(gallery_render_scheduled(s_names[0]) == ESP_FAIL && s_cur == old_cur);
@@ -156,11 +156,7 @@ int main(void) {
     assert(gallery_restore_retained(s_names[0]) == ESP_OK && shows == before);
     assert(!gallery_auto_next());
     s_n=0; s_cur=-1;
-#ifdef CONFIG_HL_REMOTE
     assert(gallery_sleep_begin()); runtime_sleep_end();
-#else
-    assert(!gallery_sleep_begin());
-#endif
     assert(frame_ok > 0 && frame_failed > 0);
     /* BLE admission reserves queued navigation before render task starts. */
     s_n=3; s_cur=0; s_force=false; s_pending=0; s_request[0]=0; s_view.magic=0;
@@ -172,7 +168,7 @@ int main(void) {
     run_gallery_once();
     assert(s_cur == 1 && shows == before+1 && !runtime_remote_operation_pending());
     before=shows;
-    gallery_restore_remote("removed.bin");
+    assert(gallery_restore_remote("removed.bin") == ESP_OK);
     assert(s_cur == 0 && !s_force && shows == before+1);
     assert(gallery_remote_request(0, "removed.bin") == ESP_ERR_NOT_FOUND);
     assert(!runtime_remote_operation_pending());
@@ -223,7 +219,6 @@ int main(void) {
     assert(gallery_render_scheduled("b.bin")==ESP_OK && shows==before);
     selection_text=NULL; gallery_rescan(false); s_cur=0;
     assert(gallery_auto_next()); run_gallery_once(); assert(s_cur==1); /* missing file = legacy all */
-#ifdef CONFIG_HL_REMOTE
     /* All compact UI entrances must use MonoFast, including external frames. */
     static uint8_t external[FRAME_UI_BYTES];
     int mono_before=mono_calls;
@@ -235,6 +230,5 @@ int main(void) {
     assert(gallery_show_ui_frame(external)==ESP_FAIL);
     runtime_snapshot(&snapshot); assert(!snapshot.display);
     display_result=ESP_OK;
-#endif
     return 0;
 }

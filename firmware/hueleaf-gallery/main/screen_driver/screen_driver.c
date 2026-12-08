@@ -427,39 +427,6 @@ esp_err_t screen_driver_clear(screen_upload_report_t *report)
     return fill_screen(SCREEN_COLOR_WHITE, report);
 }
 
-esp_err_t screen_driver_show_frame(const uint8_t *frame, size_t len)
-{
-    if (!s_ctx.inited || frame == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (len != SCREEN_FRAME_BYTES) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-
-    xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
-    board_spi_lock();
-
-    esp_err_t err = panel_six_color_init();
-    if (err == ESP_OK) err = write_cmd(0x10);
-    if (err == ESP_OK) err = wait_busy();
-    if (err == ESP_OK) {
-        err = write_data(frame, len);
-    }
-    if (err == ESP_OK) {
-        err = panel_refresh();
-    }
-
-    err = finish_panel_operation(err);
-
-    board_spi_unlock();
-    xSemaphoreGive(s_ctx.lock);
-
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "frame flushed");
-    }
-    return err;
-}
-
 /* All consumers hold the display and board SPI locks. The callback must not
  * re-enter the display driver. A short read is valid; zero/oversized reads fail.
  * Hash only when upload evidence is requested; boot QR avoids that extra work. */
@@ -612,44 +579,6 @@ bool screen_driver_mono_fast_enabled(void)
 #endif
 }
 
-static void strip_stash(uint8_t *frame, size_t len)
-{
-    for (size_t i = 0; i < len; i++) frame[i] &= 0x77;   /* bit 3 is not an ink */
-}
-
-esp_err_t screen_driver_show_mono(uint8_t *frame, size_t len)
-{
-#if CONFIG_HL_MONO_FAST
-    if (!s_ctx.inited || frame == NULL) return ESP_ERR_INVALID_STATE;
-    if (len != SCREEN_FRAME_BYTES) return ESP_ERR_INVALID_SIZE;
-    if (!s_mono_enabled) {
-        strip_stash(frame, len);
-        return screen_driver_show_frame(frame, len);
-    }
-    xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
-    board_spi_lock();
-    invalidate_display();
-    esp_err_t err = mono_fast_show_locked(frame);
-    if (err != ESP_OK) {
-        static unsigned s_fallbacks;
-        ESP_LOGW(TAG, "MonoFast fallback: %s (fallbacks since boot: %u)",
-                 mono_fast_last_failure(), ++s_fallbacks);
-        (void)recover_panel();          /* reset + stock init + PSR 0F 29 */
-    }
-    board_spi_unlock();
-    xSemaphoreGive(s_ctx.lock);
-    if (err != ESP_OK) {      /* stock fallback */
-        strip_stash(frame, len);
-        return screen_driver_show_frame(frame, len);
-    }
-    return ESP_OK;
-#else
-    if (frame) strip_stash(frame, len);
-    return screen_driver_show_frame(frame, len);
-#endif
-}
-
-#ifdef CONFIG_HL_REMOTE
 #if CONFIG_HL_MONO_FAST
 /* Fixed allocation avoids heap fragmentation when opening/closing the UI. */
 static uint8_t s_mono_previous[SCREEN_MONO_BYTES];
@@ -740,7 +669,6 @@ esp_err_t screen_driver_update_mono_bitmap(uint8_t *canvas, size_t len,
     }
     return screen_driver_show_mono_bitmap(canvas, len);
 }
-#endif
 
 esp_err_t screen_driver_deep_sleep(void)
 {

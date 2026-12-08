@@ -6,7 +6,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "axp2101.h"
-#include "boot_select.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -155,13 +154,11 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
         return;
     }
     switch (cmd) {
-#ifdef CONFIG_HL_REMOTE
     case CMD_REMOTE: {
         esp_err_t err = remote_configure(p, len);
         if (err != ESP_OK) { reply(cmd, seq, -5, NULL, 0); return; }
         remote_snapshot(txt, TXT_CAP); reply(cmd, seq, 0, txt, strlen(txt)); return;
     }
-#endif
     case CMD_PING: reply(cmd, seq, 0, "HLP1 " HL_FW_VERSION, sizeof("HLP1 " HL_FW_VERSION) - 1); return;
     case CMD_INFO: {
         runtime_snapshot_t v;
@@ -220,12 +217,8 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
             if (!safe_name(name) || size != SCREEN_FRAME_BYTES) { reply(cmd, seq, -5, NULL, 0); return; }
             snprintf(final, sizeof(final), GALLERY_DIR "/%s", name);
         } else if (kind == 1) {
-#ifdef CONFIG_HL_REMOTE
             const esp_partition_t *update = esp_ota_get_next_update_partition(NULL);
             uint32_t limit = update ? update->size : 0;
-#else
-            uint32_t limit = 0xB0000;
-#endif
             if (size == 0 || size > limit) { reply(cmd, seq, -5, NULL, 0); return; }
             strcpy(final, FW_UPDATE_PATH);
         } else if (kind == 2) {          /* picker name label for image name[] */
@@ -390,11 +383,6 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
         return;
     }
     case CMD_REBOOT: reply(cmd, seq, 0, NULL, 0); vTaskDelay(pdMS_TO_TICKS(200)); esp_restart();
-    case CMD_BOOT_STOCK:
-#ifdef CONFIG_HL_REMOTE
-        reply(cmd, seq, -3, NULL, 0); return;
-#endif
-        reply(cmd, seq, 0, NULL, 0); vTaskDelay(pdMS_TO_TICKS(200)); boot_select_restart_to_stock();
     default: reply(cmd, seq, -3, NULL, 0);
     }
 }
@@ -473,12 +461,8 @@ static void proto_task(void *a)
 
 esp_err_t proto_start(void)
 {
-#ifdef CONFIG_HL_REMOTE
     /* Streaming reader drains continuously; remote heap must also fit BLE. */
     usb_serial_jtag_driver_config_t cfg = { .rx_buffer_size = 1024, .tx_buffer_size = 512 };
-#else
-    usb_serial_jtag_driver_config_t cfg = { .rx_buffer_size = 16384, .tx_buffer_size = 4096 };
-#endif
     esp_err_t err = usb_serial_jtag_driver_install(&cfg);
     if (err != ESP_OK) return err;
     if (xTaskCreate(proto_task, "proto", 6144, NULL, 3, NULL) != pdPASS) {

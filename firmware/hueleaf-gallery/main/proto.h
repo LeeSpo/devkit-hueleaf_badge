@@ -20,7 +20,7 @@ enum {
     CMD_NAV = 0x08,      /* i8 delta */
     CMD_LOG = 0x09, CMD_REBOOT = 0x0A, CMD_SET_TIME = 0x0B, /* u16 y,u8 mo,d,h,mi,s */
     CMD_STRIP = 0x0C,    /* u8 on */
-    CMD_BOOT_STOCK = 0x0D, /* one-shot reboot into stock factory app */
+    CMD_BOOT_STOCK = 0x0D, /* legacy factory command, unsupported by v2 */
     CMD_LABELS = 0x0F,     /* -> "card\tdisplay name\n" lines */
     CMD_SET_ORDER = 0x0E,  /* names separated by '\n' -> img/index.txt; empty = delete index (alphabetical) */
     CMD_UPLOAD_SESSION = 0x10, /* u8 action: 0 end (idempotent), 1 begin/renew, 2 keepalive; lease 120 s */

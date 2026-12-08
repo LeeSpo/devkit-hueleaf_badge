@@ -17,19 +17,31 @@ def info_for(tmp_path):
     return {"build": build, "artifacts": tmp_path / "artifacts" / "v5.5.4", "project": tmp_path / "project"}
 
 
-def test_remote_package_stages_in_new_directory_and_preserves_previous(tmp_path, monkeypatch):
+def test_remote_build_stages_package_without_rehashing_source(tmp_path, monkeypatch):
     info = info_for(tmp_path)
+    info.update(kind="gallery", target="remote-v1", source=tmp_path)
     dest = info["artifacts"]
     dest.mkdir(parents=True)
     (dest / "manifest.json").write_text("old")
-    def package(args):
+    candidate = info["project"] / "tools/build_candidate.py"
+    for path in (candidate, candidate.with_name("remote_layout.py"), info["project"] / "sdkconfig.remote.defaults"):
+        put(tmp_path, path.relative_to(tmp_path), "")
+
+    def run(args):
+        if args[1] == candidate:
+            assert args[2:] == ["--remote", "--build-dir", info["build"]]
+            return
+        assert args[0] == candidate.with_name("package.sh")
         staged = Path(args[-1])
         assert not staged.exists()
         assert (dest / "manifest.json").read_text() == "old"
         staged.mkdir()
         (staged / "manifest.json").write_text("new")
-    monkeypatch.setattr(workspace, "run", package)
-    workspace.package(info, "unused")
+
+    monkeypatch.setenv("IDF_PYTHON_ENV_PATH", str(tmp_path / "venv"))
+    monkeypatch.setattr(workspace, "run", run)
+    monkeypatch.setattr(workspace, "fingerprint", lambda source: pytest.fail("remote packaging hashes its own source"))
+    workspace.build(info)
     assert (dest / "manifest.json").read_text() == "new"
     previous = list(dest.parent.glob("v5.5.4.previous-*"))
     assert len(previous) == 1 and (previous[0] / "manifest.json").read_text() == "old"
@@ -48,7 +60,7 @@ def test_remote_packaging_failure_keeps_previous_package(tmp_path, monkeypatch):
         raise subprocess.CalledProcessError(1, args)
     monkeypatch.setattr(workspace, "run", fail)
     with pytest.raises(subprocess.CalledProcessError):
-        workspace.package(info, "unused")
+        workspace.package_remote(info)
     assert (dest / "manifest.json").read_text() == "old"
     assert not list(dest.parent.glob(".v5.5.4-package-*"))
     assert not list(dest.parent.glob("v5.5.4.previous-*"))
@@ -91,7 +103,7 @@ def test_only_the_newest_previous_packages_are_kept(tmp_path, monkeypatch):
         staged.mkdir()
         (staged / "manifest.json").write_text("new")
     monkeypatch.setattr(workspace, "run", package)
-    workspace.package(info, "unused")
+    workspace.package_remote(info)
     kept = sorted(p.name for p in dest.parent.glob("v5.5.4.previous-*"))
     # the package that was just superseded plus the newest older one
     assert len(kept) == workspace.KEEP_PREVIOUS_PACKAGES == 2

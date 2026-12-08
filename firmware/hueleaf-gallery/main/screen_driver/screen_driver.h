@@ -35,7 +35,6 @@ bool screen_driver_initialized(void);
 esp_err_t screen_driver_show_card_stream(screen_frame_read_cb_t read_cb, void *context);
 esp_err_t screen_driver_fill(screen_color_t color);
 /* 推送与面板同格式的帧：列优先，每字节 2 个纵向像素（高半字节=偶 y） */
-esp_err_t screen_driver_show_frame(const uint8_t *frame, size_t len);
 esp_err_t screen_driver_show_stream(screen_frame_read_cb_t read_cb, void *context);
 esp_err_t screen_driver_show_stream_ex(screen_frame_read_cb_t read_cb, void *context,
                                        screen_before_refresh_cb_t before_refresh, void *refresh_ctx);
@@ -60,17 +59,11 @@ esp_err_t screen_driver_upload(uint32_t expected_generation,
                                 screen_upload_report_t *report);
 /* White fill with the same six-ink OTP waveform as ordinary uploads. */
 esp_err_t screen_driver_clear(screen_upload_report_t *report);
-/* Black/white UI frame (same 4bpp layout; ink 0 = black, else white) via the
- * FrameFilm-derived MonoFast waveform; falls back to show_frame when
- * CONFIG_HL_MONO_FAST is off or on error. The driver stores the previous
- * frame in bit 3 of each nibble of `frame`; compose the next UI frame in the
- * same buffer with frame_fill/frame_set (they preserve that bit). */
-esp_err_t screen_driver_show_mono(uint8_t *frame, size_t len);
-/* Available in remote-v1 builds: logical x ascending, y ascending, MSB first, 1 white.
+/* UI frame: logical x ascending, y ascending, MSB first, 1 white.
  * Driver owns a separate previous-state plane. Computes exact dirty bounds
  * against a valid baseline and skips identical frames without SPI/refresh.
- * Same waveform/recovery as the 4bpp path; disabled/failed MonoFast falls back
- * to streamed six-ink OTP. Changed frames still write full panel RAM. */
+ * Disabled/failed MonoFast falls back to streamed six-ink OTP. Changed frames
+ * still write full panel RAM. */
 esp_err_t screen_driver_show_mono_bitmap(const uint8_t *bitmap, size_t len);
 typedef struct {
     int x, y, width, height;

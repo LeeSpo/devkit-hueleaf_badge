@@ -15,7 +15,7 @@ def test_monofast(case, tmp_path):
     command = [os.environ.get("CC", "cc"), "-O1", "-g", "-Wall", "-Wextra",
                "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
     if case in ("driver", "disabled"):
-        command += ["-DCONFIG_HL_REMOTE=1", f"-DCONFIG_HL_MONO_FAST={int(case == 'driver')}",
+        command += [f"-DCONFIG_HL_MONO_FAST={int(case == 'driver')}",
                     "-I", str(host / "screen_stubs"), str(host / "screen_mono_test.c"),
                     str(driver / "screen_driver.c")]
     else:

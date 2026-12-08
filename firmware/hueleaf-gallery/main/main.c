@@ -1,11 +1,9 @@
 /* Startup keeps USB diagnostics available while storage and the display state
  * are prepared. Pending OTA images are accepted only after synchronous render
- * and worker creation; startup failures roll back or fall back to factory. */
+ * and worker creation; failed pending images roll back. */
 #include <string.h>
 #include "axp2101.h"
 #include "board.h"
-#include "boot_select.h"
-#include "bootloader_common.h"
 #include "buttons.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -23,11 +21,7 @@
 #include "runtime_state.h"
 #include "slideshow.h"
 #include "usb_wake.h"
-#ifdef CONFIG_HL_REMOTE
 #include "remote.h"
-#else
-#define remote_light_boot() false
-#endif
 #include "screen_driver.h"
 #include "hl_cfg.h"
 #include <stdio.h>
@@ -98,25 +92,6 @@ static void apply_cfg(void)
 
 static const char *TAG = "main";
 
-void boot_select_restart_to_stock(void)
-{
-    rtc_retain_mem_t *m = bootloader_common_get_rtc_retain_mem();
-    volatile uint32_t *c = (volatile uint32_t *)m->custom;
-    c[0] = HL_STOCK_MAGIC;
-    c[1] = ~HL_STOCK_MAGIC;
-    esp_restart();
-}
-
-static bool factory_app_valid(void)
-{
-    #ifdef CONFIG_HL_REMOTE
-    return false;
-    #endif
-    const esp_partition_t *f = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
-    esp_app_desc_t d;
-    return f && esp_ota_get_partition_description(f, &d) == ESP_OK;
-}
-
 static bool pending_verify(void)
 {
     esp_ota_img_states_t st;
@@ -134,16 +109,12 @@ static esp_err_t mount_tf(int tries)
 static void startup_failed(bool pending, const char *step)
 {
     ESP_LOGE(TAG, "startup failed: %s", step);
-#ifdef CONFIG_HL_REMOTE
     remote_startup_failed();
-#endif
     if (pending) {
         esp_err_t err = esp_ota_mark_app_invalid_rollback_and_reboot();
         ESP_LOGE(TAG, "rollback did not reboot: %s; USB diagnostics remain available",
                  esp_err_to_name(err));
-        return;
     }
-    if (factory_app_valid()) boot_select_restart_to_stock();
 }
 
 void app_main(void)
@@ -156,19 +127,15 @@ void app_main(void)
     if (nvs != ESP_OK) ESP_LOGE(TAG, "NVS init %s: running without persistence", esp_err_to_name(nvs));
     const bool pending = pending_verify();
     gallery_boot_init(!pending && esp_reset_reason() == ESP_RST_DEEPSLEEP);
-#ifdef CONFIG_HL_REMOTE
     remote_boot_init(pending);
-#endif
     esp_err_t err = board_init();
     if (err != ESP_OK) { vTaskDelay(pdMS_TO_TICKS(200)); err = board_init(); }
     if (err != ESP_OK) { startup_failed(pending, "board"); return; }
-#ifdef CONFIG_HL_REMOTE
     if (remote_init() != ESP_OK) {
         ESP_LOGE(TAG, "BLE unavailable; staying in full USB diagnostic mode");
     } else if (remote_light_boot()) {
         if (remote_wait() != ESP_OK) return;
     }
-#endif
     err = pcf8563_init();
     if (err != ESP_OK) ESP_LOGW(TAG, "RTC unavailable: %s", esp_err_to_name(err));
     if (gallery_prepare() != ESP_OK) { startup_failed(pending, "gallery locks"); return; }
@@ -178,17 +145,11 @@ void app_main(void)
     ESP_LOGI(TAG, "heap before TF: free=%u largest=%u", (unsigned)esp_get_free_heap_size(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     esp_err_t tf = mount_tf(3);
-    if (tf != ESP_OK && !pending && factory_app_valid()) {
-        boot_select_restart_to_stock();
-        return;
-    }
     apply_cfg_early();
     if (!remote_light_boot() && screen_driver_init() != ESP_OK) { startup_failed(pending, "display"); return; }
     if (tf != ESP_OK && remote_light_boot()) {
         ESP_LOGE(TAG, "no TF after remote authentication; remain diagnostic, keep image");
-#ifdef CONFIG_HL_REMOTE
         usb_wake_ready(); remote_ready(); remote_start();
-#endif
         return;
     }
     if (tf != ESP_OK) {
@@ -204,19 +165,13 @@ void app_main(void)
     if (!recovered) { startup_failed(pending, "storage recovery"); return; }
     apply_cfg();
     (void)slideshow_load_config(); /* Config faults keep the device awake. */
-#ifdef CONFIG_HL_REMOTE
     remote_restore_deadline();
-#endif
     if (gallery_init() != ESP_OK) { startup_failed(pending, "gallery init"); return; }
     char previous[GALLERY_NAME_MAX];
-#ifdef CONFIG_HL_REMOTE
     remote_image(previous, sizeof(previous));
-    if (!pending && remote_light_boot()) {
+    if (!pending && remote_light_boot())
         err = gallery_restore_remote(previous);
-    }
-    else
-#endif
-    if (!pending && slideshow_pmic_boot_name(previous, sizeof(previous)))
+    else if (!pending && slideshow_pmic_boot_name(previous, sizeof(previous)))
         err = gallery_restore_retained(previous);
     else if (!pending && slideshow_tap_boot_name(previous, sizeof(previous)))
         err = gallery_restore_retained(previous);
@@ -237,9 +192,7 @@ void app_main(void)
     if (fw_update_from_tf() != ESP_OK) slideshow_inhibit();
     gallery_set_ready(true);
     usb_wake_ready();
-#ifdef CONFIG_HL_REMOTE
     remote_ready();
     if (remote_start() != ESP_OK) ESP_LOGE(TAG, "remote task unavailable; stay awake");
-#endif
     if (slideshow_start() != ESP_OK) ESP_LOGE(TAG, "slideshow task unavailable; staying awake");
 }

@@ -9,6 +9,7 @@ import pytest
 HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import hl_preflight as hp  # noqa: E402
+import remote_layout  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 OFFICIAL = os.path.join(ROOT, "..", "..", "examples", "3.7einkDvb", "firmware", "3.7einkDvb_factory_0x0.bin")
@@ -105,9 +106,9 @@ def test_ptable_parse_and_layout():
 
 @pytest.mark.skipif(not os.path.exists(os.path.join(BUILD_DIR, "partition_table", "partition-table.bin")),
                     reason="not built")
-def test_built_ptable_matches_ours():
+def test_built_ptable_matches_remote_layout():
     d = open(os.path.join(BUILD_DIR, "partition_table", "partition-table.bin"), "rb").read()
-    assert hp.same_layout(hp.parse_ptable(d), hp.parse_ptable(ptable(OURS)))
+    assert remote_layout.matches(hp.parse_ptable(d))
 
 
 # ---- end-to-end check() against a fake device (no serial port) ----

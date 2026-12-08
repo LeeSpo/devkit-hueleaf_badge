@@ -57,7 +57,8 @@ int usb_serial_jtag_write_bytes(const void *p, size_t n, int t)
     return (int)n;
 }
 int usb_serial_jtag_read_bytes(void *p,size_t n,int t) { (void)p;(void)n;(void)t; return 0; }
-esp_err_t usb_serial_jtag_driver_install(const usb_serial_jtag_driver_config_t *c) { (void)c; return ESP_OK; }
+esp_err_t usb_serial_jtag_driver_install(const usb_serial_jtag_driver_config_t *c)
+{ assert(c->rx_buffer_size == 1024 && c->tx_buffer_size == 512); return ESP_OK; }
 esp_err_t usb_serial_jtag_driver_uninstall(void) { uninstalls++; return ESP_OK; }
 int xTaskCreate(void (*f)(void *),const char *n,int s,void *a,int p,void *h) { (void)f;(void)n;(void)s;(void)a;(void)p;(void)h; return 0; }
 void vTaskDelay(int t) { (void)t; }
@@ -67,9 +68,13 @@ uint32_t esp_get_free_heap_size(void) { return 50000; }
 uint32_t esp_get_minimum_free_heap_size(void) { return 40000; }
 size_t heap_caps_get_largest_free_block(uint32_t caps) { (void)caps; return 30000; }
 int64_t esp_timer_get_time(void) { return now_us; }
-void boot_select_restart_to_stock(void) { abort(); }
 esp_err_t esp_vfs_fat_info(const char *p,uint64_t *a,uint64_t *b) { (void)p;(void)a;(void)b; fat_calls++; return ESP_OK; }
 const esp_partition_t *esp_ota_get_running_partition(void) { return NULL; }
+const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *start)
+{ static const esp_partition_t ota = {.label = "ota_1", .size = 0x1F0000}; assert(!start); return &ota; }
+bool remote_managed(void) { return false; }
+esp_err_t remote_configure(const uint8_t *p, size_t n) { (void)p; return n ? ESP_ERR_INVALID_ARG : ESP_OK; }
+void remote_snapshot(char *out, size_t cap) { snprintf(out, cap, "{\"enabled\":false}"); }
 esp_err_t axp2101_gauge_status(bool *a,bool *b,int *c) { (void)a;(void)b;(void)c; return ESP_OK; }
 esp_err_t pcf8563_set_time(const pcf8563_time_t *t) { (void)t; return ESP_OK; }
 bool tf_card_is_mounted(void) { return true; }
@@ -138,7 +143,19 @@ int main(void) {
     assert(strstr((char *)output+16,"\"upload_no_refresh\":true"));
     assert(strstr((char *)output+16,"\"uptime_ms\":123456"));
     assert(strstr((char *)output+16,"\"reset_reason\":3"));
-    ready=true; begin();
+    assert(strstr((char *)output+16,"\"remote_sleep_managed\":false"));
+    const char remote_status[] = "{\"enabled\":false}";
+    assert(status(CMD_REMOTE,NULL,0)==0 && output_len==20+sizeof(remote_status)-1);
+    assert(!memcmp(output+16,remote_status,sizeof(remote_status)-1));
+    assert(status(CMD_BOOT_STOCK,NULL,0)==-3);
+    ready=true;
+    uint8_t fw_upload[10] = {1};
+    put32(fw_upload+1,0x1F0001);
+    assert(status(CMD_UP_BEGIN,fw_upload,sizeof(fw_upload))==-5 && !s_up);
+    put32(fw_upload+1,0x1F0000);
+    assert(status(CMD_UP_BEGIN,fw_upload,sizeof(fw_upload))==0 && s_up_size==0x1F0000);
+    assert(status(CMD_UP_END,NULL,0)==-2 && !s_up);
+    begin();
     FILE *old=s_up; uint32_t oldsize=s_up_size, oldcrc=s_up_crc; char final[sizeof(s_up_final)]; strcpy(final,s_up_final);
     assert(status(CMD_UP_BEGIN,p,10)==-5);
     assert(s_up==old && s_up_size==oldsize && s_up_crc==oldcrc && !strcmp(s_up_final,final));

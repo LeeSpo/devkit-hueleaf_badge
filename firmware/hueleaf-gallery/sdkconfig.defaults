@@ -10,7 +10,7 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
-# One-shot "boot stock factory" flag shared app<->bootloader (outside CRC)
+# Keep the RTC reservation compatible with already-installed v2 bootloaders.
 CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC=y
 CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0x8
 # USB-Serial-JTAG is the data link: no console on it. Logs go to a RAM ring
@@ -23,8 +23,7 @@ CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=127
 # Allocate actual 512-byte SD sector caches, not 4 KiB per reserved file slot.
 CONFIG_FATFS_USE_DYN_BUFFERS=y
-# v2 is BLE-only; full BLE/power settings are in sdkconfig.remote.defaults.
-CONFIG_HL_REMOTE=y
+# Full BLE/power settings are in sdkconfig.remote.defaults.
 CONFIG_BT_ENABLED=y
 CONFIG_ULP_COPROC_ENABLED=y
 CONFIG_ULP_COPROC_TYPE_LP_CORE=y

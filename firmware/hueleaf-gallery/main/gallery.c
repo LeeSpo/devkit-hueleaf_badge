@@ -596,7 +596,6 @@ static void draw_strip(int cur, int n)
     frame_text(s_frame, SCREEN_WIDTH - 8 - frame_text_width(s_last_time, 2), ty, s_last_time, 2, SCREEN_COLOR_BLACK);
 }
 
-#ifdef CONFIG_HL_REMOTE
 typedef struct { FILE *file; size_t offset; bool strip; } remote_frame_stream_t;
 static esp_err_t remote_read_frame(void *context, uint8_t *out, size_t cap, size_t *received)
 {
@@ -617,7 +616,6 @@ static esp_err_t remote_read_frame(void *context, uint8_t *out, size_t cap, size
     }
     s->offset += count; *received = count; return ESP_OK;
 }
-#endif
 
 static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
 {
@@ -630,16 +628,12 @@ static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
     uint64_t content = UINT64_C(14695981039346656037);
     uint8_t chunk[1024];
     size_t total = 0, got_chunk;
-#ifdef CONFIG_HL_REMOTE
     bool mono_image = true;
-#endif
     while (f && (got_chunk = fread(chunk, 1, sizeof(chunk), f)) > 0) {
         total += got_chunk;
         content = fingerprint(content, chunk, got_chunk);
-#ifdef CONFIG_HL_REMOTE
         for (size_t j = 0; mono_image && j < got_chunk; j++)
             if (chunk[j] & 0xee) mono_image = false; /* only ink 0/1 in both nibbles */
-#endif
         if (total > SCREEN_FRAME_BYTES) break;
     }
     if (!f || total != SCREEN_FRAME_BYTES || ferror(f) || fseek(f, 0, SEEK_SET) != 0) {
@@ -659,11 +653,8 @@ static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
         fclose(f); sd_unlock(); runtime_display_end(); return ESP_FAIL;
     }
     s_view.magic = 0;  /* Any unsuccessful display must be retried. */
-#ifdef CONFIG_HL_REMOTE
     esp_err_t init = screen_driver_init();
     if (init != ESP_OK) { fclose(f); sd_unlock(); runtime_display_end(); return init; }
-#endif
-#ifdef CONFIG_HL_REMOTE
     esp_err_t result = ESP_OK;
     if (mono_image && screen_driver_mono_fast_enabled()) {
         /* Reuse the UI canvas; the driver owns the separate previous plane.
@@ -700,27 +691,6 @@ static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
     }
     sd_unlock(); runtime_display_end();
     return result;
-#else
-    screen_driver_mono_stash_lost();   /* legacy 4bpp buffer holds image data */
-    size_t got = f ? fread(s_frame, 1, SCREEN_FRAME_BYTES, f) : 0;
-    bool io_error = f && ferror(f);
-    if (f && fclose(f) != 0) io_error = true;
-    sd_unlock();
-    if (got != SCREEN_FRAME_BYTES || io_error) {
-        ESP_LOGE(TAG, "read %s: %u bytes", path, (unsigned)got);
-        runtime_display_end();
-        return ESP_FAIL;
-    }
-    if (s_strip) draw_strip(i, n);
-    ESP_LOGI(TAG, "show %d/%d %s", i + 1, n, name);
-    esp_err_t err = screen_driver_show_frame(s_frame, SCREEN_FRAME_BYTES);
-    if (err == ESP_OK) {
-        view_saved(i, n, name, content);
-        if (refreshed) *refreshed = true;
-    }
-    runtime_display_end();
-    return err;
-#endif
 }
 
 /* Black/white UI screens (picker, messages) go through here. */
@@ -729,13 +699,9 @@ esp_err_t gallery_show_ui_frame(uint8_t *f)
     if (!runtime_display_begin()) return ESP_ERR_INVALID_STATE;
     if (!persisted_view_invalidate()) { runtime_display_end(); return ESP_FAIL; }
     s_view.magic = 0;
-#ifdef CONFIG_HL_REMOTE
     esp_err_t init = screen_driver_init();
     if (init != ESP_OK) { runtime_display_end(); return init; }
     esp_err_t err = screen_driver_show_mono_bitmap(f, FRAME_UI_BYTES);
-#else
-    esp_err_t err = screen_driver_show_mono(f, SCREEN_FRAME_BYTES);
-#endif
     runtime_display_end();
     return err;
 }
@@ -815,31 +781,42 @@ esp_err_t gallery_render_scheduled(const char *previous)
     return err;
 }
 
-/* IMU/USB wake: the panel's physical frame survived. Restore the matching
- * logical position without display I/O when the status strip is disabled.
- * The status strip also survives; it represents the last physical update. */
-esp_err_t gallery_restore_retained(const char *previous)
+/* On wake, a matching physical frame includes the last drawn status strip. */
+static esp_err_t restore_wake_frame(const char *previous, bool remote_wake)
 {
-    xSemaphoreTake(s_state, portMAX_DELAY);
-    int found = -1;
-    for (int i = 0; i < s_n; i++) if (!strcmp(s_names[i], previous)) found = i;
     char name[GALLERY_NAME_MAX] = "";
-    int n = s_n;
+    xSemaphoreTake(s_state, portMAX_DELAY);
+    int n = s_n, found = -1;
+    for (int i = 0; i < n; i++) if (!strcmp(s_names[i], previous)) found = i;
+    if (remote_wake) {
+        s_pending = 0;
+        s_request[0] = 0;
+    }
     if (found >= 0) {
         s_cur = found;
-        if (n > 0) strlcpy(name, s_names[found], sizeof(name));
-        s_force = false;
+        strlcpy(name, s_names[found], sizeof(name));
+    } else if (remote_wake) {
+        s_cur = n > 0 ? 0 : -1;
     }
+    if (found >= 0 || remote_wake) s_force = false;
     state_unlock();
     if (found < 0) return gallery_render_initial();
-    if (display_frame_matches(name)) {
-        return ESP_OK;
-    }
+    if (display_frame_matches(name)) return ESP_OK;
     s_view.magic = 0;
     esp_err_t err = render_index(found, n, name, NULL);
     if (err == ESP_OK) nvs_save();
     if (err != ESP_OK) slideshow_frame_done(false);
     return err;
+}
+
+esp_err_t gallery_restore_retained(const char *previous)
+{
+    return restore_wake_frame(previous, false);
+}
+
+esp_err_t gallery_restore_remote(const char *previous)
+{
+    return restore_wake_frame(previous, true);
 }
 
 /* ---- name picker (black/white page composed from host-rendered labels) ---- */
@@ -918,12 +895,8 @@ static void render_picker(int cur, int n, char (*names)[GALLERY_NAME_MAX])
         frame_bitmap_centered(s_frame, &k_msg_pick_hint_tap2, 728, SCREEN_COLOR_BLACK);
     } else frame_bitmap_centered(s_frame, &k_msg_pick_hint, 698, SCREEN_COLOR_BLACK);
     ESP_LOGI(TAG, "picker page %d/%d cursor %d", page + 1, pages, cur + 1);
-#ifdef CONFIG_HL_REMOTE
     if (screen_driver_init() != ESP_OK) { runtime_display_end(); return; }
     (void)screen_driver_show_mono_bitmap(s_frame, FRAME_UI_BYTES);
-#else
-    (void)screen_driver_show_mono(s_frame, SCREEN_FRAME_BYTES);
-#endif
     runtime_display_end();
 }
 
@@ -1217,11 +1190,7 @@ bool gallery_auto_next(void)
 bool gallery_sleep_begin(void)
 {
     xSemaphoreTake(s_state, portMAX_DELAY);
-    bool ok = s_ready &&
-#ifndef CONFIG_HL_REMOTE
-              s_n > 0 &&
-#endif
-              !pk_on && upload_can_start() && runtime_sleep_begin();
+    bool ok = s_ready && !pk_on && upload_can_start() && runtime_sleep_begin();
     state_unlock();
     return ok;
 }
@@ -1241,24 +1210,5 @@ esp_err_t gallery_remote_request(int delta, const char *name)
     }
     state_unlock();
     if (err == ESP_OK) { slideshow_activity(); kick(); }
-    return err;
-}
-
-esp_err_t gallery_restore_remote(const char *previous)
-{
-    xSemaphoreTake(s_state, portMAX_DELAY);
-    int found = -1;
-    for (int i = 0; i < s_n; i++) if (!strcmp(s_names[i], previous)) found = i;
-    s_cur = found >= 0 ? found : (s_n > 0 ? 0 : -1);
-    s_force = false; s_pending = 0; s_request[0] = 0;
-    state_unlock();
-    if (found < 0) return gallery_render_initial();
-    if (display_frame_matches(s_names[found])) {
-        return ESP_OK;
-    }
-    s_view.magic = 0;
-    esp_err_t err = render_index(found, s_n, s_names[found], NULL);
-    if (err == ESP_OK) nvs_save();
-    if (err != ESP_OK) slideshow_frame_done(false);
     return err;
 }

@@ -33,10 +33,7 @@ cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/im
 cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
     gallery_startup_test.c ../main/runtime_state.c -o /tmp/gallery_startup_test
 /tmp/gallery_startup_test
-cc -O1 -Wall -DCONFIG_HL_REMOTE=1 -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    gallery_refresh_test.c ../main/runtime_state.c -o /tmp/gallery_remote_refresh_test
-/tmp/gallery_remote_refresh_test
-cc -O1 -Wall -Wextra -DCONFIG_HL_REMOTE=1 -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
+cc -O1 -Wall -Wextra -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
     gallery_mono_image_test.c ../main/runtime_state.c ../main/frame.c -o /tmp/gallery_mono_image_test
 /tmp/gallery_mono_image_test
 cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
@@ -58,17 +55,17 @@ cc -O1 -Wall -Wextra -Iremote_stubs -I../main -I../main/pmic buttons_test.c -o /
 cc -O1 -Wall -Wextra -Iremote_stubs -I../main logbuf_retention_test.c -o /tmp/logbuf_retention_test
 /tmp/logbuf_retention_test
 
-cc -O1 -Wall -DCONFIG_HL_REMOTE -Istub -I../main -I../main/screen_driver remote_frame_test.c ../main/frame.c -o /tmp/remote_frame_test
+cc -O1 -Wall -Istub -I../main -I../main/screen_driver remote_frame_test.c ../main/frame.c -o /tmp/remote_frame_test
 /tmp/remote_frame_test
 
 cc -O1 -Wall -Wextra -Istub -I$M mono_bitmap_test.c $M/mono_fast.c -o /tmp/mono_bitmap_test
 /tmp/mono_bitmap_test
 
-cc -O1 -Wall -Wextra -DCONFIG_HL_REMOTE=1 -DCONFIG_HL_MONO_FAST=1 -Iscreen_stubs -Istub -I$M \
+cc -O1 -Wall -Wextra -DCONFIG_HL_MONO_FAST=1 -Iscreen_stubs -Istub -I$M \
     screen_mono_test.c $M/screen_driver.c $M/mono_fast.c -o /tmp/screen_mono_test
 /tmp/screen_mono_test
 
-cc -O1 -Wall -Wextra -DCONFIG_HL_REMOTE=1 -DCONFIG_HL_MONO_FAST=0 -Iscreen_stubs -Istub -I$M \
+cc -O1 -Wall -Wextra -DCONFIG_HL_MONO_FAST=0 -Iscreen_stubs -Istub -I$M \
     screen_mono_test.c $M/screen_driver.c $M/mono_fast.c -o /tmp/screen_mono_disabled_test
 /tmp/screen_mono_disabled_test
 

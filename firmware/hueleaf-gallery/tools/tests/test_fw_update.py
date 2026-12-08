@@ -19,7 +19,7 @@ def updater(tmp_path_factory):
 
 
 @pytest.mark.parametrize("scenario", [
-    "missing", "success", "oversize", "wrong", "short", "truncated", "readerror", "badimage",
+    "missing", "success", "oversize", "wrong", "wrong_project", "short", "truncated", "readerror", "badimage",
     "stuck", "prepared", "unsecured", "bootfail",
 ])
 def test_updater(updater, scenario, tmp_path):

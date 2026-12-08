@@ -12,7 +12,6 @@ static inline size_t test_strlcpy(char *d, const char *s, size_t cap)
 }
 #undef strlcpy
 #define strlcpy test_strlcpy
-#define CONFIG_HL_REMOTE 1
 #define RTC_DATA_ATTR
 #define RTC_NOINIT_ATTR
 typedef int esp_err_t;

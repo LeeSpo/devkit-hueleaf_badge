@@ -4,9 +4,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "esp_app_format.h"
-#if __has_include("sdkconfig.h")
-#include "sdkconfig.h"
-#endif
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -126,14 +123,12 @@ esp_err_t fw_update_from_tf(void)
         err = ESP_ERR_INVALID_VERSION;
         goto failed;
     }
-#ifdef CONFIG_HL_REMOTE
     /* ESP app descriptor project_name: image header24 + segment header8 + field48. */
     char project_name[32];
     if (fseek(f, 80, SEEK_SET) != 0 || fread(project_name, 1, sizeof(project_name), f) != sizeof(project_name) ||
         memcmp(project_name, "hueleaf_remote_v1\0", sizeof("hueleaf_remote_v1"))) {
         err = ESP_ERR_INVALID_VERSION; goto failed;
     }
-#endif
     if (fseek(f, 0, SEEK_SET) != 0) { err = ESP_FAIL; goto failed; }
     err = esp_ota_begin(dst, cur.size, &h);
     if (err != ESP_OK) goto failed;

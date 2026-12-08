@@ -24,7 +24,7 @@
 
 ## 矩形更新 API
 
-头文件：`main/screen_driver/screen_driver.h`。实现提供给 v2 `CONFIG_HL_REMOTE` 构建。
+头文件为 `main/screen_driver/screen_driver.h`。
 
 ```c
 esp_err_t screen_driver_update_mono_bitmap(uint8_t *canvas, size_t len,
@@ -72,6 +72,10 @@ esp_err_t err = screen_driver_update_mono_bitmap(
 精确脏矩形、无变化跳过、周期清理，以及 SPI/刷新失败后的 OTP 回退与重试。
 实际图库测试同时覆盖非对称黑白文件解码、任意彩色像素/禁用快刷后的 OTP 分流、状态条合成、
 同名文件变化、错误长度和失败后重试。
+
+## 离线比较
+
+[局刷与彩色波形研究](refresh-lab.md) 提供可复现的选择器布局、前缀短写、残留 RAM、六色 OTP 与多阶段彩色波形对照，以及无需设备的测试色卡生成器。
 
 ## 待真机验收
 

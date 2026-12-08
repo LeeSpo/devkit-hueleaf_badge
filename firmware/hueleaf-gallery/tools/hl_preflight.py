@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HueLeaf first-install preflight: back up flash, check the stock app fits.
 
-Our partitions.csv shrinks `factory` (stock app, 0x10000) to 0x170000 and puts
+The archived v1 layout shrinks `factory` (stock app, 0x10000) to 0x170000 and puts
 otadata at 0x180000 / ota_0 at 0x190000. If the stock app on the device is
 larger, writing those would destroy its tail. Before anything is written:
 

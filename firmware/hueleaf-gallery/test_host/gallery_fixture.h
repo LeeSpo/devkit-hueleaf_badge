@@ -26,17 +26,13 @@ static char saved_display_name[64];
 static uint8_t frame_byte = 0x55;
 static const uint8_t *frame_data;
 static size_t frame_size = 172800;
-#ifdef CONFIG_HL_REMOTE
 static bool mono_enabled = true;
 static uint8_t last_card_byte;
 static const uint8_t *last_mono_bitmap;
 static int mono_calls;
-#endif
 static bool tap_on;
-#ifdef CONFIG_HL_REMOTE
 static int remote_completions;
 static bool remote_success;
-#endif
 static int activity_count, frame_ok, frame_failed;
 static bool slide_due = true;
 void slideshow_activity(void) { activity_count++; }
@@ -167,9 +163,6 @@ esp_err_t nvs_set_str(nvs_handle_t h,const char *k,const char *v) {
 }
 esp_err_t nvs_commit(nvs_handle_t h) { (void)h; nvs_commits++; return nvs_commit_failure ? ESP_FAIL : ESP_OK; }
 void nvs_close(nvs_handle_t h) { (void)h; }
-esp_err_t screen_driver_show_frame(const uint8_t *f,size_t len) { assert(f && len == SCREEN_FRAME_BYTES); ++shows; return display_result; }
-esp_err_t screen_driver_show_mono(uint8_t *f, size_t len) { return screen_driver_show_frame(f, len); }
-#ifdef CONFIG_HL_REMOTE
 esp_err_t screen_driver_init(void) { return ESP_OK; }
 bool screen_driver_mono_fast_enabled(void) { return mono_enabled; }
 void remote_render_done(bool success) { remote_completions++; remote_success = success; }
@@ -190,7 +183,6 @@ esp_err_t screen_driver_show_card_stream(screen_frame_read_cb_t read_cb, void *c
     }
     shows++; return display_result;
 }
-#endif
 bool tap_enabled(void) { return tap_on; }
 void screen_driver_mono_stash_lost(void) {}
 #ifndef GALLERY_REAL_FRAME
@@ -207,11 +199,7 @@ esp_err_t pcf8563_get_time(pcf8563_time_t *t) { (void)t; return ESP_FAIL; }
 #if !defined(GALLERY_STARTUP_TEST) && !defined(GALLERY_NO_WORKER_HELPERS)
 static uint8_t shown_byte(void)
 {
-#ifdef CONFIG_HL_REMOTE
     return last_card_byte;
-#else
-    return s_frame[0];
-#endif
 }
 
 static void run_gallery_once(void)

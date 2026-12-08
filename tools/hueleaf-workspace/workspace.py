@@ -167,34 +167,36 @@ def prune_previous(dest, keep=KEEP_PREVIOUS_PACKAGES, protect=None):
         shutil.rmtree(path, ignore_errors=True)
 
 
-def package(info, source_fingerprint):
+def package_remote(info):
     build, dest = info["build"], info["artifacts"]
-    remote = (build / "build_provenance.json").exists() and json.loads((build / "build_provenance.json").read_text()).get("layout_id") == "remote-v1"
-    if remote:
-        # package.sh requires a new output directory and verifies provenance.
-        # Build it separately before moving any previous package out of the way.
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        staging_root = Path(tempfile.mkdtemp(prefix=f".{dest.name}-package-", dir=dest.parent))
-        staged = staging_root / "package"
-        previous = None
+    if read_manifest(build / "build_provenance.json").get("layout_id") != "remote-v1":
+        raise RuntimeError("构建来源清单的布局必须为 remote-v1，拒绝打包")
+    # package.sh verifies provenance and writes to a new output directory.
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staging_root = Path(tempfile.mkdtemp(prefix=f".{dest.name}-package-", dir=dest.parent))
+    staged = staging_root / "package"
+    previous = None
+    try:
+        run([info["project"] / "tools/package.sh", build, staged])
+        if dest.exists() or dest.is_symlink():
+            previous = dest.with_name(f"{dest.name}.previous-{uuid.uuid4().hex}")
+            dest.rename(previous)
         try:
-            run([info["project"] / "tools/package.sh", build, staged])
-            if dest.exists() or dest.is_symlink():
-                previous = dest.with_name(f"{dest.name}.previous-{uuid.uuid4().hex}")
-                dest.rename(previous)
-            try:
-                staged.rename(dest)
-            except OSError:
-                if previous is not None:
-                    previous.rename(dest)
-                raise
+            staged.rename(dest)
+        except OSError:
             if previous is not None:
-                print("保留先前产物：", previous)
-            prune_previous(dest, protect=previous)
-            print("安装包：", dest)
-        finally:
-            shutil.rmtree(staging_root)
-        return
+                previous.rename(dest)
+            raise
+        if previous is not None:
+            print("保留先前产物：", previous)
+        prune_previous(dest, protect=previous)
+        print("安装包：", dest)
+    finally:
+        shutil.rmtree(staging_root)
+
+
+def package_legacy(info, source_fingerprint):
+    build, dest = info["build"], info["artifacts"]
     dest.mkdir(parents=True, exist_ok=True)
     manifest = dest / "manifest.json"
     manifest.unlink(missing_ok=True)
@@ -276,7 +278,7 @@ def build(info):
         out = info["build"]
         run([Path(os.environ["IDF_PYTHON_ENV_PATH"]) / "bin/python",
              info["project"] / "tools/build_candidate.py", "--remote", "--build-dir", out])
-        package(info, fingerprint(info["source"]))
+        package_remote(info)
         return
     before = fingerprint(info["source"])
     out = info["build"]
@@ -300,7 +302,7 @@ def build(info):
     run([*command, "build"])
     if fingerprint(info["source"]) != before:
         raise RuntimeError("编译期间源码发生变化，未生成可安装清单；请重新运行 build")
-    package(info, before)
+    package_legacy(info, before)
 
 
 def checked_manifest(info):

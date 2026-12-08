@@ -95,6 +95,11 @@ bool gallery_sleep_begin(void)
 { if (input_before_admission) slideshow_activity(); return runtime_sleep_begin(); }
 bool gallery_picker_open(void) { picker_checks++; return false; }
 bool gallery_auto_next(void) { auto_nexts++; return true; }
+/* Exercise v2 with remote management disabled in the device settings. */
+bool remote_managed(void) { return false; }
+bool remote_light_boot(void) { return false; }
+void remote_activity(void) {}
+void remote_frame_done(void) {}
 void sd_lock(void) {}
 void sd_unlock(void) {}
 uint32_t ulTaskNotifyTake(int clear, TickType_t timeout)

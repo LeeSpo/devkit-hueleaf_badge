@@ -74,15 +74,11 @@ int main(void)
     assert(shows == ++before && s_view.magic == VIEW_MAGIC);
 
     /* Real BLE operation guards must finish even when there is no DRF. */
-#ifdef CONFIG_HL_REMOTE
     int completed = remote_completions;
-#endif
     assert(gallery_remote_request(0, "one.bin") == ESP_OK);
     assert(runtime_remote_operation_pending()); run_gallery_once();
     assert(shows == before && !runtime_remote_operation_pending());
-#ifdef CONFIG_HL_REMOTE
     assert(remote_completions == completed + 1 && remote_success);
-#endif
     assert(gallery_remote_request(1, NULL) == ESP_OK); run_gallery_once();
     assert(shows == before && !runtime_remote_operation_pending());
     assert(gallery_sleep_begin()); runtime_sleep_end();

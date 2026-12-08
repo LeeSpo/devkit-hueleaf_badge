@@ -35,6 +35,11 @@ int main(void)
     s_selected[0] = false;
     assert(gallery_render_scheduled("one.bin") == ESP_OK && shows == before);
     s_selected[0] = true;
+
+    frame_byte ^= 0x33;
+    assert(gallery_restore_retained("one.bin") == ESP_OK && shows == before + 1);
+    assert(gallery_restore_remote("one.bin") == ESP_OK && shows == before + 1);
+
     int completed;
     assert(runtime_display_begin()); render_picker(0, 1, s_names);
     assert(!saved_display_valid);
