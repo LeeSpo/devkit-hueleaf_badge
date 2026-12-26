@@ -8,6 +8,24 @@ import hueleaf_push as P
 from test_modes_proto import FakeHueLeaf
 
 
+@pytest.mark.parametrize("command", ["UP_END", "SET_ORDER_INDEX"])
+def test_lost_commit_ack_reuses_request_identity(monkeypatch, command):
+    fake = FakeHueLeaf()
+    device = P.Device(fake)
+    attempts = []
+
+    def handle(cmd, seq, payload):
+        attempts.append((cmd, seq, payload))
+        if len(attempts) == 2:
+            fake._reply(cmd, seq, 0)
+
+    monkeypatch.setattr(fake, "handle", handle)
+    read = device._read_frame
+    monkeypatch.setattr(device, "_read_frame", lambda deadline: None if len(attempts) == 1 else read(deadline))
+    device.ok(command, retries=2)
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+
+
 def test_info_can_wait_through_full_screen_refresh_without_resending(monkeypatch):
     fake = FakeHueLeaf()
     d = P.Device(fake)

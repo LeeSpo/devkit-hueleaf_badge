@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """hueleaf-push — convert images and push them to a HueLeaf over USB (no Wi-Fi).
 
-  hueleaf-push photo.jpg                 # convert, upload, show
+  hueleaf-push photo.jpg                 # convert and display (with or without a TF card)
   hueleaf-push photo.jpg --preview out.png   # local dithered preview only
   hueleaf-push photo.jpg --mode illustration --orientation landscape --fit pad
   hueleaf-push --gui                     # desktop GUI (browser)
@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-import argparse, datetime, json, os, re, struct, sys, time, zlib
+import argparse, datetime, hashlib, json, os, re, struct, sys, time, zlib
 
 import hlformat as F
 from hlserial import open_serial
@@ -19,16 +19,23 @@ from hlserial import open_serial
 MAGIC = b"HLP1"
 CMD = dict(PING=0, INFO=1, LIST=2, UP_BEGIN=3, UP_DATA=4, UP_END=5, DELETE=6, SHOW=7,
            NAV=8, LOG=9, REBOOT=10, SET_TIME=11, STRIP=12, BOOT_STOCK=13, SET_ORDER=14, LABELS=15,
-           UPLOAD_SESSION=16, SLIDESHOW=17, SLIDESHOW_SELECTION=18, SET_SLIDESHOW_SELECTION=19, REMOTE=20)
+           UPLOAD_SESSION=16, SLIDESHOW=17, SLIDESHOW_SELECTION=18, SET_SLIDESHOW_SELECTION=19, REMOTE=20,
+           PREVIEW_BEGIN=21, PREVIEW_DATA=22, PREVIEW_END=23, SET_ORDER_INDEX=24)
 STATUS = {0: "ok", -1: "error", -2: "crc/verify mismatch", -3: "unknown command", -4: "not found",
           -5: "bad argument", -6: "no TF card", -7: "I/O error", -8: "device not ready", -9: "device busy", -10: "out of memory"}
 CHUNK = 4096
+MAX_PAYLOAD = 8192
+CARD_FILENAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,54}\.bin")
 # Existing firmware holds the shared TF/EPD SPI lock during a full refresh.
 # Storage commands (including INFO's card check) can legitimately wait ~30 s.
 STORAGE_COMMANDS = frozenset(("INFO", "LIST", "LABELS", "UP_BEGIN", "UP_DATA", "UP_END",
-                              "SHOW", "DELETE", "SET_ORDER", "SLIDESHOW",
+                              "SHOW", "DELETE", "SET_ORDER", "SET_ORDER_INDEX", "SLIDESHOW",
                               "SLIDESHOW_SELECTION", "SET_SLIDESHOW_SELECTION"))
 STORAGE_TIMEOUT = 60.0
+
+
+class GalleryError(RuntimeError):
+    """An actionable gallery conflict or an unsupported request size."""
 
 
 class DeviceError(RuntimeError):
@@ -82,9 +89,13 @@ class Device:
         cmd = CMD[name]
         if timeout is None:
             timeout = max(self.timeout, STORAGE_TIMEOUT) if name in STORAGE_COMMANDS else self.timeout
+        if len(payload) > MAX_PAYLOAD:
+            raise GalleryError("请求超出固件的单包大小限制")
+        # Retransmit the same request identity so a lost commit ACK is replayable.
+        self.seq = (self.seq + 1) & 0xFF
+        request = frame(cmd, self.seq, payload)
         for _ in range(retries):
-            self.seq = (self.seq + 1) & 0xFF
-            self.s.write(frame(cmd, self.seq, payload))
+            self.s.write(request)
             deadline = time.time() + timeout
             while True:
                 raw = self._read_frame(deadline)
@@ -95,7 +106,7 @@ class Device:
                 except ValueError:
                     continue
                 if rc == cmd | 0x80 and rs == self.seq:
-                    if st == -2 and name != "UP_END":
+                    if st == -2 and name not in ("UP_END", "PREVIEW_END"):
                         break           # corrupted on the wire: resend
                     return st, data
         raise TimeoutError(f"{name}: no valid reply")
@@ -106,7 +117,7 @@ class Device:
             raise DeviceError(name, st)
         return data
 
-    def wait_ready(self, timeout: float = 180.0):
+    def wait_ready(self, timeout: float = 180.0, *, allow_preview: bool = False) -> dict:
         """Keep the port open while startup (including the first EPD refresh) finishes."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -114,8 +125,8 @@ class Device:
                 info = json.loads(self.ok("INFO", retries=1,
                                           timeout=min(self.timeout, deadline - time.monotonic())))
                 # Older firmware may not advertise readiness.
-                if info.get("ready", True) is not False:
-                    return
+                if info.get("ready", True) is not False or (allow_preview and info.get("usb_preview_ready")):
+                    return info
             except TimeoutError:
                 pass    # USB protocol may not be available immediately after opening.
             remaining = deadline - time.monotonic()
@@ -197,12 +208,60 @@ class Device:
     def delete(self, name: str):
         self.ok("DELETE", name.encode())
 
+    def set_indexed_order(self, snapshot: dict, names: list[str]):
+        positions = {it["id"]: i for i, it in enumerate(snapshot["items"])}
+        if not names or len(set(names)) != len(names) or not set(names) <= positions.keys():
+            raise GalleryError("图库顺序含重复或未知图片，请刷新后重试")
+        payload = struct.pack(f"<QH{len(names)}H", int(snapshot["token"], 16), len(positions),
+                              *(positions[n] for n in names))
+        self.ok("SET_ORDER_INDEX", payload)
+
     def set_order(self, names: list[str]):
-        """Write img/index.txt. Empty list removes it (alphabetical order)."""
+        """Keep legacy partial orders and empty (alphabetical) resets."""
+        payload = "".join(n + "\n" for n in names).encode()
+        if len(payload) > MAX_PAYLOAD:
+            if not json.loads(self.ok("INFO")).get("indexed_order_supported"):
+                raise GalleryError("图片顺序超过旧固件的传输上限，请升级固件后再保存")
+            return self.set_indexed_order(self.slideshow_selection(), names)
         for n in names:
-            if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,54}\.bin", n):
+            if not CARD_FILENAME.fullmatch(n):
                 raise ValueError(f"bad name: {n!r}")
-        self.ok("SET_ORDER", "".join(n + "\n" for n in names).encode())
+        self.ok("SET_ORDER", payload)
+
+    def resolve_image_name(self, stem: str, display: str, info: dict) -> str:
+        """Retain existing names on FAT, disambiguate lossy or case-only matches."""
+        if info.get("slideshow_selection_supported"):
+            names = [it["id"] for it in self.slideshow_selection()["items"]]
+        else:
+            names = self.list()
+            if len(names) < info.get("n", 0):
+                raise GalleryError("旧固件返回的图库不完整，无法检查重名，请升级固件")
+        existing = {n.casefold(): n for n in names}
+        base = card_name(stem)
+        suffix = hashlib.blake2s(stem.encode(), digest_size=6).hexdigest()
+        alternate = f"{base[:-4][:37]}-{suffix}.bin"
+        # The picker stores at most 255 UTF-8 bytes. Longer names need the
+        # full stem in the suffix even if the unsuffixed name is still free.
+        stored_label = display.encode()[:255].decode(errors="ignore")
+        choices = (base, alternate) if display == stored_label else (alternate,)
+        matches = [existing[n.casefold()] for n in choices if n.casefold() in existing]
+        if matches:
+            # FAT ignores case. Look up the actual stored spelling, and never
+            # mistake a truncated legacy LABELS response for a matching label.
+            lookup = info.get("label_lookup_supported")
+            labels = {} if lookup else self.labels()
+            for current in matches:
+                if lookup:
+                    labels = self.labels(current)
+                label = labels.get(current)
+                if label == stored_label or (label is None and current[:-4] == stem == display and lookup):
+                    return current
+        if len(names) >= 300:
+            raise GalleryError("图库已满（300 张），请先删除图片")
+        for candidate in choices:
+            if candidate.casefold() not in existing:
+                return candidate
+        raise GalleryError("卡上已有同名文件，无法确认图片名称，请换一个名称再发送")
 
     def upload_image(self, name: str, fr: bytes, display: str | None = None, progress=True) -> bool:
         """Upload an image, then its picker name label. Returns False if the
@@ -220,11 +279,13 @@ class Device:
                 return False        # firmware < 1.2.0
             raise
 
-    def labels(self) -> dict[str, str]:
+    def labels(self, name: str = "") -> dict[str, str]:
         """card name -> display name (images uploaded with a label)."""
-        st, data = self.call("LABELS")
-        if st != 0:
+        st, data = self.call("LABELS", name.encode())
+        if st == -3:
             return {}
+        if st != 0:
+            raise DeviceError("LABELS", st)
         out = {}
         for line in data.decode(errors="replace").splitlines():
             if "\t" in line:
@@ -235,9 +296,24 @@ class Device:
     def upload(self, kind: int, name: str, blob: bytes, progress=True):
         """progress: True = stderr bar, False = silent, callable(done, total)."""
         self.ok("UP_BEGIN", struct.pack("<BII", kind, len(blob), zlib.crc32(blob)) + name.encode())
+        self._send_chunks("UP_DATA", blob, progress)
+        self.ok("UP_END")
+
+    def show_preview(self, frame: bytes, progress=True):
+        """Display one frame on a device that advertised usb_preview_ready."""
+        if len(frame) != F.FRAME_BYTES:
+            raise ValueError("invalid panel frame size")
+        crc = struct.pack("<I", zlib.crc32(frame))
+        self.ok("PREVIEW_BEGIN", crc)
+        self._send_chunks("PREVIEW_DATA", frame, progress)
+        if progress is True:
+            print("图片已传输，等待墨水屏刷新…", file=sys.stderr, flush=True)
+        self.ok("PREVIEW_END", crc, timeout=130, retries=2)
+
+    def _send_chunks(self, command, blob, progress):
         t0 = time.time()
         for off in range(0, len(blob), CHUNK):
-            self.ok("UP_DATA", struct.pack("<I", off) + blob[off:off + CHUNK])
+            self.ok(command, struct.pack("<I", off) + blob[off:off + CHUNK])
             if callable(progress):
                 progress(min(off + CHUNK, len(blob)), len(blob))
             elif progress:
@@ -247,7 +323,6 @@ class Device:
                 sys.stderr.write(f"\r[{'#' * bar}{'.' * (30 - bar)}] {done * 100 // len(blob):3d}% {rate:6.1f} KiB/s")
         if progress is True:
             sys.stderr.write("\n")
-        self.ok("UP_END")
 
 
 ESPRESSIF_VID = 0x303A
@@ -278,9 +353,7 @@ def display_stem(path: str) -> str:
 
 
 def card_name(display: str) -> str:
-    """Card file name (ASCII) for a display name. Non-ASCII names (e.g.
-    Chinese) get a short hash so different names don't collide; the real name
-    lives in the picker label."""
+    """Legacy first-choice filename. Resolve against the card before auto-upload."""
     stem = display.strip() or "img"
     base = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")
     if not stem.isascii():
@@ -355,14 +428,28 @@ def main(argv=None):
     d = Device(a.port)
     if a.image:
         _, fr = F.convert(a.image, a.rotate, a.fit, style=style, orientation=a.orientation)
-        name = a.name or safe_name(a.image)
-        if not name.endswith(".bin"):
-            name += ".bin"
-        if not d.upload_image(name, fr, a.label or display_stem(a.image)):
-            print("note: firmware < 1.2.0, no picker label uploaded")
-        print(f"uploaded {name}")
-        if not a.no_show:
-            d.ok("SHOW", name.encode())
+        info = d.wait_ready(allow_preview=True)
+        if info.get("usb_preview_ready"):
+            if a.no_show:
+                ap.exit(1, "仅保存图片需要插入 TF 卡。\n")
+            d.show_preview(fr)
+            print("已通过 USB 显示图片")
+        else:
+            stem = display_stem(a.image)
+            display = a.label or stem
+            try:
+                name = a.name or d.resolve_image_name(stem, display, info)
+            except GalleryError as e:
+                ap.exit(1, f"{e}\n")
+            if not name.endswith(".bin"):
+                name += ".bin"
+            if not CARD_FILENAME.fullmatch(name):
+                ap.exit(1, "卡上文件名无效，请使用不超过 55 字符的英文、数字、点、连字符或下划线作为文件名。\n")
+            if not d.upload_image(name, fr, display):
+                print("note: firmware < 1.2.0, no picker label uploaded")
+            print(f"uploaded {name}")
+            if not a.no_show:
+                d.ok("SHOW", name.encode())
     if a.firmware:
         blob = open(a.firmware, "rb").read()
         if blob[0] != 0xE9:
@@ -388,7 +475,10 @@ def main(argv=None):
     if a.next or a.prev:
         d.ok("NAV", struct.pack("<b", 1 if a.next else -1))
     if a.order is not None:
-        d.set_order(a.order)
+        try:
+            d.set_order(a.order)
+        except GalleryError as e:
+            ap.exit(1, f"{e}\n")
     if a.list:
         print(d.ok("LIST").decode(errors="replace"), end="")
     if a.info:
