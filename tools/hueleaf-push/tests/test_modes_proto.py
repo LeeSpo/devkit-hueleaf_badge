@@ -4,6 +4,9 @@ from PIL import Image, ImageDraw
 import pytest
 import hlformat as F
 import hueleaf_push as P
+import gui_images
+import gui_jobs
+import gui_devices
 
 
 def gradient():
@@ -37,13 +40,13 @@ def test_preview_uses_only_panel_palette_and_matches_frame():
 @pytest.mark.parametrize("style", ["photo", "fine"])
 def test_gui_placement_preview_matches_stored_frame(monkeypatch, style):
     import hueleaf_gui as G
-    monkeypatch.setattr(G, "_frames", {})
+    monkeypatch.setattr(gui_images, "_frames", {})
     image = io.BytesIO()
     Image.new("RGB", (120, 180), (128, 128, 128)).save(image, "PNG")
     result = G.convert("data:image/png;base64," + base64.b64encode(image.getvalue()).decode(),
                        "grey.png", style, "crop", "portrait",
                        place={"rotate": 0, "scale": 4, "ox": 0, "oy": 0})
-    _, frame = G._frames[result["id"]]
+    _, frame = gui_images._frames[result["id"]]
     preview = Image.open(io.BytesIO(base64.b64decode(result["preview"].split(",", 1)[1])))
     assert preview.tobytes() == F.render_frame(frame).tobytes()
     ids = F.unpack(frame)
@@ -235,7 +238,7 @@ def test_gui_server_convert_and_device_endpoints(monkeypatch, style):
     import hueleaf_gui as G
     from http.server import ThreadingHTTPServer
     fake = FakeHueLeaf(["a.bin", "b.bin"], fw="1.4.0")
-    monkeypatch.setattr(G, "device", lambda port: P.Device(fake, timeout=0.5))
+    monkeypatch.setattr(gui_devices, "device", lambda port: P.Device(fake, timeout=0.5))
     srv = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -251,6 +254,7 @@ def test_gui_server_convert_and_device_endpoints(monkeypatch, style):
                                   "filename": "海边 My Photo.png", "mode": style, "fit": "pad",
                                   "orientation": "landscape"})
         assert r["name"] == "海边 My Photo" and r["coverage"] < 0.75 and r["preview"].startswith("data:image/png")
+        assert r["fitted"].startswith("data:image/png")  # default response for older clients
         CARD = P.card_name("海边 My Photo")
         job = call("/api/send", {"id": r["id"], "port": "FAKE"})["job"]
         import time
@@ -278,20 +282,36 @@ def test_gui_server_convert_and_device_endpoints(monkeypatch, style):
         srv.shutdown()
 
 
+@pytest.mark.parametrize("placement", [None, dict(rotate=0, scale=8, ox=0, oy=0)])
+def test_gui_previews_do_one_fit_and_one_encode(monkeypatch, placement):
+    import hueleaf_gui as G
+    from unittest.mock import Mock
+    fit = "place_image" if placement else "fit_image"
+    fit_fn = Mock(wraps=getattr(F, fit))
+    encode = Mock(wraps=gui_images._png_data_url)
+    monkeypatch.setattr(F, fit, fit_fn)
+    monkeypatch.setattr(gui_images, "_png_data_url", encode)
+    monkeypatch.setattr(F, "unpack", lambda _: pytest.fail("reuse the existing ink ids"))
+    result = G.convert("data:,"+base64.b64encode(_png()).decode(), "x.png", "illustration",
+                       "crop", "portrait", placement, include_fitted=False)
+    assert result["preview"].startswith("data:image/png") and "fitted" not in result
+    assert fit_fn.call_count == encode.call_count == 1
+
+
 def test_send_failure_is_plain_chinese(monkeypatch, capsys):
     import hueleaf_gui as G, serial
     def boom(port):
         raise serial.SerialException("[Errno 13] could not open port /dev/ttyS0: Permission denied")
-    monkeypatch.setattr(G, "device", boom)
+    monkeypatch.setattr(gui_devices, "device", boom)
     fid = G.convert("data:," + base64.b64encode(_png()).decode(), "x.png", "photo", "crop", "portrait")["id"]
     job = G.start_send(fid, "", "/dev/ttyS0", True)
     import time
     for _ in range(100):
-        if G._jobs[job]["state"] != "running":
+        if gui_jobs._jobs[job]["state"] != "running":
             break
         time.sleep(0.02)
-    assert G._jobs[job]["state"] == "error"
-    assert G._jobs[job]["error"] == "连不上设备：没插好或没权限（也可能被其他程序占用）"
+    assert gui_jobs._jobs[job]["state"] == "error"
+    assert gui_jobs._jobs[job]["error"] == "连不上设备：没插好或没权限（也可能被其他程序占用）"
     assert "Traceback" in capsys.readouterr().err       # details in terminal only
 
 

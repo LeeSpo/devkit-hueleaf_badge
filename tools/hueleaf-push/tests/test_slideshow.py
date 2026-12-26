@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import hueleaf_gui as G
+import gui_devices
 import hueleaf_push as P
 from test_modes_proto import FakeHueLeaf
 
@@ -57,8 +58,8 @@ def slideshow(monkeypatch):
     fake = SlideshowDevice()
     original = P.Device
     monkeypatch.setattr(P, "Device", lambda port: original(fake, timeout=0.02))
-    monkeypatch.setattr(G, "_devs", {})
-    monkeypatch.setattr(G, "_operations", {})
+    monkeypatch.setattr(gui_devices, "_devs", {})
+    monkeypatch.setattr(gui_devices, "_operations", {})
     server = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -77,7 +78,7 @@ def slideshow(monkeypatch):
     server.shutdown()
     server.server_close()
     worker.join(timeout=5)
-    for device in G._devs.values():
+    for device in gui_devices._devs.values():
         device.close()
 
 
@@ -91,7 +92,7 @@ def test_slideshow_persists_without_refresh_or_reboot(slideshow):
         assert fake.commands[-3:] == [P.CMD["INFO"], P.CMD["SLIDESHOW"], P.CMD["INFO"]]
         assert fake.enabled == enabled and fake.minutes == minutes
     assert P.CMD["SHOW"] not in fake.commands and P.CMD["REBOOT"] not in fake.commands
-    assert fake.closes == 0 and not G._operations
+    assert fake.closes == 0 and not gui_devices._operations
 
 
 @pytest.mark.parametrize("body", [None, [], True, {},

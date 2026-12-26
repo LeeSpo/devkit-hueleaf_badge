@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hlble
 import hueleaf_gui as gui
+import gui_devices
 import hueleaf_push as push
 
 
@@ -29,7 +30,7 @@ class Device:
 @pytest.fixture
 def endpoint(monkeypatch):
     device = Device()
-    monkeypatch.setattr(gui, "device", lambda port: device)
+    monkeypatch.setattr(gui_devices, "device", lambda port: device)
     server = ThreadingHTTPServer(("127.0.0.1", 0), gui.H)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

@@ -335,17 +335,24 @@ def convert(path_or_img, rotate: int = 0, mode: str = "crop", use_dither: bool =
     | 'illustration' (nearest colour); when
     None, use_dither picks. orientation (portrait/landscape/auto) overrides rotate."""
     img = path_or_img if isinstance(path_or_img, Image.Image) else Image.open(path_or_img)
-    if mode not in FITS:
-        raise ValueError(f"fit must be one of {FITS}")
     if orientation:
         rotate = orientation_rotate(img, orientation)
     if style is None:
         style = "photo" if use_dither else "illustration"
-    if place:   # free placement from the GUI: {rotate, scale, ox, oy}
-        fitted = place_image(img, int(place.get("rotate", 0)), float(place["scale"]),
-                             float(place["ox"]), float(place["oy"]))
-    else:
-        fitted = fit_image(img, rotate, mode)
+    return encode_panel(fit_panel(img, rotate, mode, place), style)
+
+
+def fit_panel(img: Image.Image, rotate: int, mode: str, place: dict | None) -> Image.Image:
+    if mode not in FITS:
+        raise ValueError(f"fit must be one of {FITS}")
+    if place:
+        return place_image(img, int(place.get("rotate", 0)), float(place["scale"]),
+                           float(place["ox"]), float(place["oy"]))
+    return fit_image(img, rotate, mode)
+
+
+def encode_panel(fitted: Image.Image, style: str):
+    """Return the preview ink ids and the exact frame to transmit."""
     if style == "photo":
         ids = dither(fitted, True)
     elif style == "fine":

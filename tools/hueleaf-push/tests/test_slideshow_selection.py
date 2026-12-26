@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import hueleaf_gui as G
+import gui_devices
 import hueleaf_push as P
 from test_modes_proto import FakeHueLeaf
 
@@ -22,6 +23,8 @@ class SelectionDevice(FakeHueLeaf):
         self.selected = set(self.inventory)
         self.token, self.custom, self.fault = 1, False, False
         self.selection_supported = True
+        self.indexed_order = True
+        self.orders = []
         self.pages, self.saved = [], []
         self.write_error = 0
         self.mutate_after_page = False
@@ -34,6 +37,7 @@ class SelectionDevice(FakeHueLeaf):
                 "ready": True, "upload_no_refresh": True,
                 "upload_session_supported": True, "upload_session_active": self.session_active,
                 "slideshow_selection_supported": self.selection_supported,
+                "indexed_order_supported": self.selection_supported and self.indexed_order,
             }).encode())
         if cmd == P.CMD["SLIDESHOW_SELECTION"]:
             self.commands.append(cmd)
@@ -53,6 +57,19 @@ class SelectionDevice(FakeHueLeaf):
             if self.corrupt_reply:
                 raw = self.corrupt_reply(raw)
             return self._reply(cmd, seq, 0, raw)
+        if cmd == P.CMD["SET_ORDER_INDEX"]:
+            self.commands.append(cmd)
+            assert self.indexed_order
+            token, total = struct.unpack_from("<QH", payload)
+            if token != self.token or total != len(self.inventory):
+                return self._reply(cmd, seq, -9)
+            indices = [i for (i,) in struct.iter_unpack("<H", payload[10:])]
+            assert len(set(indices)) == len(indices)
+            self.orders.append(payload)
+            self.inventory = [self.inventory[i] for i in indices] + sorted(
+                n for i, n in enumerate(self.inventory) if i not in indices)
+            self.token += 1
+            return self._reply(cmd, seq, 0)
         if cmd == P.CMD["SET_SLIDESHOW_SELECTION"]:
             self.commands.append(cmd)
             if self.write_error:
@@ -77,8 +94,8 @@ def selection_server(monkeypatch):
     fake = SelectionDevice()
     original = P.Device
     monkeypatch.setattr(P, "Device", lambda port: original(fake, timeout=0.02))
-    monkeypatch.setattr(G, "_devs", {})
-    monkeypatch.setattr(G, "_operations", {})
+    monkeypatch.setattr(gui_devices, "_devs", {})
+    monkeypatch.setattr(gui_devices, "_operations", {})
     server = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -98,7 +115,7 @@ def selection_server(monkeypatch):
     server.shutdown()
     server.server_close()
     worker.join(timeout=5)
-    for d in G._devs.values():
+    for d in gui_devices._devs.values():
         d.close()
 
 
@@ -121,6 +138,49 @@ def test_full_300_image_inventory_and_compact_atomic_save():
         with pytest.raises(ValueError):
             d.set_slideshow_selection(restarted, names)
         assert len(fake.commands) == before
+
+
+def test_name_collision_uses_targeted_label_on_last_inventory_page(monkeypatch):
+    names = [f"{i:054d}.bin" for i in range(299)] + ["Trip_1.bin"]
+    fake = SelectionDevice(names)
+    device = P.Device(fake)
+    info = {"slideshow_selection_supported": True, "label_lookup_supported": True}
+    handle = fake.handle
+
+    def lookup(cmd, seq, payload):
+        if cmd == P.CMD["LABELS"]:
+            assert payload == b"Trip_1.bin"
+            return fake._reply(cmd, seq, 0, b"Trip_1.bin\tTrip 1\n")
+        return handle(cmd, seq, payload)
+
+    monkeypatch.setattr(fake, "handle", lookup)
+    assert device.resolve_image_name("Trip 1", "Trip 1", info) == "Trip_1.bin"
+    with pytest.raises(P.GalleryError, match="已满"):
+        device.resolve_image_name("Trip+1", "Trip+1", info)
+    assert P.CMD["UP_BEGIN"] not in fake.commands
+
+
+def test_large_order_and_selection_share_snapshot_and_read_back():
+    names = [f"{i:054d}.bin" for i in range(300)]
+    fake = SelectionDevice(names)
+    d = P.Device(fake)
+    first = d.slideshow_selection()
+    result = G.save_slideshow_plan(d, {"token": first["token"], "order": names[::-1], "names": names[::2]})
+    assert result["ok"] and result["confirmed"] == ["order", "selection"]
+    assert result["order"] == names[::-1] and fake.selected == set(names[::2])
+    assert len(fake.orders) == 1 and len(fake.orders[0]) == 610
+    with pytest.raises(P.DeviceError) as stale:
+        d.set_indexed_order(first, names)
+    assert stale.value.status == -9 and len(fake.orders) == 1
+    for invalid in ([names[0]] * 2, ["missing.bin"]):
+        with pytest.raises(P.GalleryError):
+            d.set_indexed_order(first, invalid)
+    d.set_order(names)
+    assert fake.inventory == names and len(fake.orders) == 2
+    fake.indexed_order = False
+    with pytest.raises(P.GalleryError, match="升级固件"):
+        d.set_order(names[::-1])
+    assert fake.inventory == names and P.CMD["SET_ORDER"] not in fake.commands
 
 
 def test_stale_snapshot_is_never_committed_or_joined():

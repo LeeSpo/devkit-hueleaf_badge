@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hueleaf_gui as G
+import gui_devices
 
 
 class PlanDevice:
@@ -119,8 +120,8 @@ def plan_http(monkeypatch):
     import urllib.error
     from http.server import ThreadingHTTPServer
     d = PlanDevice()
-    monkeypatch.setattr(G, 'device', lambda port: d)
-    monkeypatch.setattr(G, '_operations', {})
+    monkeypatch.setattr(gui_devices, 'device', lambda port: d)
+    monkeypatch.setattr(gui_devices, '_operations', {})
     server = ThreadingHTTPServer(('127.0.0.1', 0), G.H)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -146,4 +147,4 @@ def test_http_composition_and_validation(plan_http):
         assert not d.writes
     status, result = post(dict(port='TEST', **plan()))
     assert status == 200 and result['ok']
-    assert not G._operations
+    assert not gui_devices._operations
