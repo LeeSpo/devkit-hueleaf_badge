@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>HueLeaf 相框</title>
         <link rel="stylesheet" href="/web/styles.css" />
-        <script src="/web/app.js" defer></script>
+        <script type="module" src="/web/app.js"></script>
     </head>
     <body>
         <header>
@@ -171,7 +171,7 @@
                 </div>
                 <div class="sendbar panel">
                     <div class="send-actions">
-                        <label class="image-name" for="name"
+                        <label class="image-name" id="name-field" for="name"
                             >图片名称 <input id="name" placeholder="图片在相框中显示的名称"
                         /></label>
                         <button class="primary" id="send" disabled>发送到相框</button>

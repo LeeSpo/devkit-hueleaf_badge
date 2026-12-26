@@ -1,6 +1,7 @@
 from html.parser import HTMLParser
 from http.server import ThreadingHTTPServer
 import json
+import re
 from pathlib import Path
 import sys
 import threading
@@ -11,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hueleaf_gui as G
+import gui_devices
 
 
 class PageAssets(HTMLParser):
@@ -26,6 +28,7 @@ class PageAssets(HTMLParser):
             self.ids.append(attrs["id"])
         if tag == "script":
             if "src" in attrs:
+                assert attrs.get("type") == "module"
                 self.assets.append(attrs["src"])
             else:
                 self.inline_assets.append(tag)
@@ -39,7 +42,7 @@ class PageAssets(HTMLParser):
 def assets(monkeypatch, tmp_path):
     # Asset paths must not depend on where a launcher was started.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(G, "device", lambda port: pytest.fail("static routes must not open USB"))
+    monkeypatch.setattr(gui_devices, "device", lambda port: pytest.fail("static routes must not open USB"))
     server = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -70,18 +73,28 @@ def test_page_loads_external_assets_from_any_working_directory(assets):
     assert not page.inline_assets
     assert len(page.ids) == len(set(page.ids)), "IDs must be unique across the three views"
     assert set(page.assets) == {"/web/styles.css", "/web/app.js"}
-    for path in page.assets:
+    pending = set(page.assets)
+    visited = set()
+    while pending:
+        path = pending.pop()
+        visited.add(path)
         status, headers, body = assets(path + "?v=layout")
         filename, content_type = G.WEB_ASSETS[path]
         assert status == 200
         assert headers["Content-Type"] == content_type
         assert headers["Cache-Control"] == "no-store"
         assert body == (G.WEB_DIR / filename).read_bytes()
+        if path.endswith(".js"):
+            assert headers.get_content_type() == "text/javascript"
+            for module in re.findall(r'from "(.+?\.js)"', body.decode()):
+                pending.add(urllib.parse.urljoin(path, module))
+            pending -= visited
+    assert visited == set(G.WEB_ASSETS) - {"/"}
 
 
 @pytest.mark.parametrize("path", [
     "/hueleaf_gui.py", "/web/../hueleaf_gui.py", "/web/%2e%2e/hueleaf_gui.py",
-    "/web/index.html", "/web/", "/.hueleaf/settings.json",
+    "/web/index.html", "/web/unlisted.js", "/gui_jobs.py", "/web/", "/.hueleaf/settings.json",
 ])
 def test_static_routes_only_expose_allowlisted_assets(assets, path):
     status, _, body = assets(path)

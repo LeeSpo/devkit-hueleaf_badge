@@ -177,6 +177,19 @@ def test_standalone_zip_runs_from_arbitrary_directory_without_source(tmp_path):
                          env=env, text=True, capture_output=True)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "独立安装工具" in run.stdout
+    # Exercise GUI startup from the extracted ZIP, without launching a browser or probing USB.
+    code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import hueleaf_gui as gui
+from unittest.mock import patch
+with patch.object(gui.ThreadingHTTPServer, 'serve_forever') as serve:
+    assert gui.main(open_browser=False) == 0
+    serve.assert_called_once()
+"""
+    run = subprocess.run([sys.executable, "-c", code, str(tool / "gui")], cwd=tmp_path,
+                         env=env, text=True, capture_output=True, timeout=15)
+    assert run.returncode == 0, run.stdout + run.stderr
     # Import the packaged firmware reader too, so its canonical support files
     # must be present and usable without checkout-relative imports.
     run = subprocess.run([sys.executable, "-c", "import installer; print('ok')"], cwd=tool,

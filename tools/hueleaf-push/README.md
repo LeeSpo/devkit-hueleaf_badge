@@ -1,6 +1,6 @@
 # hueleaf-push
 
-把图片转换成 HueLeaf（EPD037A02，480×720，6 色）可显示的格式，并通过 USB 发送到 TF 卡 `/img/`。
+把图片转换成 HueLeaf（EPD037A02，480×720，6 色）可显示的格式。通过 USB 可保存到 TF 卡 `/img/`，也可在无卡时直接显示。
 
 本工具包含跨平台 Web 图形界面与 Python 命令行工具，支持图片色彩抖动、自由取景、批量上传相框，以及硬件时钟同步、轮播名单管理与手机遥控 PIN 码配置。相关分支与版本说明见[分支与归档标签](../../firmware/hueleaf-gallery/docs/branches.md)。
 
@@ -20,6 +20,7 @@ python3 hueleaf_gui.py
 
 浏览器会自动打开一个本地页面（只监听 127.0.0.1）：
 
+- **无卡显示**：相框安装支持无卡显示的固件后，不插 TF 卡启动，使用 USB 数据线连接电脑。在「传图片」选图并调整取景，点「发送并显示」，等待界面报告「已显示」再拔线。墨水屏会保留画面，图片没有存入相框，重启后可以重新发送。装上 TF 卡后，界面恢复原有的图库传图操作。
 - 界面按任务分为 **「传图片」「图库与轮播」「相框显示」** 三个页签。切换页签保留当前图片、取景和设置草稿；设备连接与传图会话状态始终在页面顶部可见
 - 在「传图片」拖入图片 → 左边「取景与裁切」（框固定，图片在框下移动），右边「发送效果」（6 色预览）；窄窗口上下排列。取景工具集中在预览下方，名称、发送与结束传图独立成操作栏
 - **自由取景**：拖动移动图片，滚轮或「缩放」滑块缩放；拖动时框外被裁掉的部分半透明显示。快捷按钮「铺满」「完整显示」「居中复位」「旋转 90°」。框内默认叠加 6 色抖动结果，发送到相框的画面与框内完全一致
@@ -31,6 +32,7 @@ python3 hueleaf_gui.py
 - **照片抖色**：在线性光中扩散误差，保留中间调与肤色层次；灰色区域使用黑白混色，减少彩色杂点。超出六色混色范围的颜色先映射到可显示色域，避免误差积累成条纹。照片按原图色度调整选色权重，淡色不再统一套用强色度惩罚。插画模式仍使用纯色块。
 - **精细模式（实验）**：从照片抖色结果开始，按多个观看尺度反复调整、交换墨点，降低区域混色误差；灰色区域继续只使用黑白墨点。参数来自软件模拟，不是默认模式。切换模式即可用相同取景比较，转换完成后再发送。
 - 选择端口（★ 为自动识别到的 ESP32）→「发送到相框」，有进度条。**需相册固件 1.4.0+**：每张图片和名称校验保存后提示「已保存，可继续发送下一张」，不自动刷新屏幕或重启；继续选择下一张图片、调整取景并发送即可
+- **重名处理**：自动命名时会核对卡上文件名和图片标签。再次发送同名图片仍会覆盖原图。若空格、符号、大小写或长名称截断让不同图片共用一个文件名，工具会尝试加上稳定后缀。名称仍冲突时会提示改名。命令行显式指定 `--name` 时按指定路径名覆盖。图库已满 300 张时，可更新已有图片。
 - **固件 1.5.0+ 整批保护**：第一次发送建立上传会话，两张图片之间按键和拍击也会被忽略；可继续选图、取景和发送。会话期间不能显示、删除、保存排序或修改状态栏，避免触发刷屏。仍可刷新图片列表
 - 全部传完后点 **「结束传图」**，确认释放会话后恢复相框按键，当前画面保持原样，USB 不重连，不自动刷新或重启。每张成功发送的图片已保存，不依赖这个按钮“最后保存”
 - 新图片可在结束后通过相框按键或「图库与轮播」中的「显示」切换；同名覆盖当前图片后，主动点「显示」才能重画新内容。空相册结束后也保留原提示页，下一次按键或「显示」会打开图片
@@ -46,16 +48,27 @@ Windows 相同：`py hueleaf_gui.py`。端口会显示为 `COMx`。
 ## 界面代码与维护
 
 ```text
-hueleaf_gui.py       本地 HTTP 服务、图像转换调用、设备 API
+hueleaf_gui.py       启动入口、HTTP 路由和静态资源白名单
+gui_devices.py       USB 连接复用、端口互斥和设备操作
+gui_gallery.py       图库读取、轮播计划校验和写入后读回
+gui_images.py        图片转换、预览和帧缓存
+gui_jobs.py          后台传图、进度快照和已完成任务回收
+gui_settings.py      尺寸校准和图片位置的本地存储
+gui_errors.py        错误提示与终端日志
 web/
   index.html        页面结构、任务分区与说明文字
   styles.css        样式、取景框与响应式布局
-  app.js            页签、取景预览、传图和设备设置交互
+  app.js            初始化、页签、端口检测与状态轮询
+  device.js         设备状态、操作互斥、显示和 PIN 设置
+  editor.js         取景编辑、转换请求、预览和尺寸校准
+  upload.js         传图进度、会话保活和结束传图
+  gallery.js        图库列表、轮播草稿、保存和读回结果
+  ui.js             页面元素、消息和 JSON 请求
 ```
 
-前端使用原生 HTML/CSS/JavaScript，无需 Node.js、npm 或前端构建步骤即可启动。双击启动器和 `python3 hueleaf_gui.py` 的用法不变，分发工具时须保留完整 `web/` 目录。静态文件相对 Python 脚本定位，不依赖启动目录；修改后刷新页面即可加载。
+前端使用原生 HTML/CSS/JavaScript，无需 Node.js、npm 或前端构建步骤即可启动。双击启动器和 `python3 hueleaf_gui.py` 的用法不变，分发工具时须保留同目录的 Python 模块和完整 `web/` 目录。静态文件相对 Python 脚本定位，不依赖启动目录。修改后刷新页面即可加载。
 
-服务只公开 `/`、`/web/styles.css` 和 `/web/app.js` 三个静态路由，不提供目录浏览或任意文件读取；新增资源时同步维护 `hueleaf_gui.py` 的 `WEB_ASSETS`。API 保持在 `/api/*`。前端交互回归直接读取 `web/app.js`，可选的 Node.js 仅用于运行该测试，不是 GUI 运行依赖。
+服务仅公开 `hueleaf_gui.py` 中 `WEB_ASSETS` 明确列出的页面、样式和 JavaScript 模块。新增资源时同步维护白名单。API 保持在 `/api/*`。前端交互回归使用 Node.js 从 `web/app.js` 加载实际模块，可单独运行 `node --experimental-vm-modules tests/gui_conversion_state.js`。
 
 ## 命令行
 
@@ -63,7 +76,7 @@ web/
 python3 hueleaf_push.py photo.jpg --preview out.png          # 只生成预览 PNG，不发送
 python3 hueleaf_push.py photo.jpg --mode fine --preview fine.png --save-bin fine.bin
 python3 hueleaf_push.py art.png --mode illustration --orientation landscape --fit pad
-python3 hueleaf_push.py photo.jpg                            # 自动找端口，发送并显示
+python3 hueleaf_push.py photo.jpg                            # 自动找端口，发送并显示；新版固件支持无 TF 卡
 python3 hueleaf_push.py photo.jpg --no-show                  # 固件 1.4.0+：只保存，不刷新屏幕
 python3 hueleaf_push.py --ports | --list | --delete a.bin | --order b.bin a.bin
 python3 hueleaf_push.py --strip off                         # 纯图片显示；--strip on 恢复底部状态栏
@@ -101,6 +114,17 @@ Mac 上电脑端同时设置 DTR/RTS，避免分开设置 USB 控制线触发相
 `INFO` 保留旧字段，并增加 `state`（`starting` / `idle` / `refreshing` / `uploading` / `maintenance` / `fault`）、`upload_session_supported`、`upload_session_active`、`storage_cache_valid` 和 `storage_cache_age_ms`。缓存未取得或已失效时年龄为 `null`；容量值仅在缓存有效时展示。USB 状态查询不访问 TF 或 I²C，后台只在空闲时探测存储。
 
 `UPLOAD_SESSION` 命令编号 `0x10`，载荷一个字节：`0` 结束（幂等）、`1` 开始/续期、`2` 保活。租期 120 秒；开始要求设备空闲且退出选图菜单，文件传输期间不能主动结束或重启。错误码 `-9` 表示忙碌，`-8` 继续表示启动未就绪。旧命令编号及图片格式不变，旧客户端每个文件传输期间也会屏蔽刷新输入。
+
+### USB 传图和图库兼容性
+
+- `INFO` 含 `label_lookup_supported:true` 时，`LABELS` 可传入单个卡上文件名，单独读回该图片的标签。空请求仍按旧协议返回列表。
+- `INFO` 含 `indexed_order_supported:true` 时，`SET_ORDER_INDEX`（`0x18`）使用轮播名单的快照。请求依次为 `token:u64LE`、`total:u16LE` 和一组从零开始的 `u16LE` 索引，300 张图片最多占 610 字节。固件在写入前检查快照、范围和重复项，沿用 `/img/index.txt`。旧固件继续使用 `SET_ORDER`，超出 8192 字节时提示升级。空顺序仍用原命令恢复按文件名排序。
+- `UP_END` 和 `SET_ORDER_INDEX` 丢失应答时，电脑端重发原请求，序号保持不变。新固件在 120 秒内对连续的相同重试返回上一次结果，避免重复提交。
+- 启用蓝牙电源管理时，无卡预览就绪后沿用遥控空闲超时。USB 数据连接、刷屏和挂载期间保持唤醒。进入深睡后停止轮询 TF 卡，插卡后可按电源键或连接电脑唤醒。
+
+### 无卡显示协议
+
+`INFO` 返回 `usb_preview_ready:true` 时可以传输一张 172800 字节的 `otp6-v1` 帧。`PREVIEW_BEGIN` (`0x15`) 接收整帧 `CRC32:u32LE`，`PREVIEW_DATA` (`0x16`) 接收 `offset:u32LE` 和帧数据，`PREVIEW_END` (`0x17`) 接收同一个 CRC32。固件按顺序写入屏幕控制器，校验整帧后触发刷屏，完成后回复。15 秒没有收到有效分块会取消未完成的传输。末尾分块和结束指令可以重试，重复指令不会额外写入或刷新。图库的 `ready` 在无卡时仍为 `false`。
 
 ## 指定轮播图片
 
