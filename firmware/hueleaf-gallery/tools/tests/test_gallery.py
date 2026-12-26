@@ -6,6 +6,7 @@ import pytest
 
 @pytest.mark.parametrize("source", [
     "gallery_test.c",
+    "gallery_catalog_test.c",
     "gallery_selection_test.c",
     "gallery_startup_test.c",
 ])

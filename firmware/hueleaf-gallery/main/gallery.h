@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 #include "esp_err.h"
 #define GALLERY_DIR      "/sdcard/img"
@@ -42,6 +43,9 @@ bool gallery_auto_next(void);
 bool gallery_sleep_begin(void);
 esp_err_t gallery_start_task(void);      /* render/navigation task */
 int  gallery_rescan(bool redraw);        /* returns N; false updates list only */
+/* After committing a validated image, while holding SD and upload admission.
+ * Publish the updated inventory without requesting a screen refresh. */
+void gallery_image_committed(const char *name);
 /* Navigation input (any source: BOOT, PEK, USB, future tilt/BLE). Presses are
  * accumulated; the task renders only the final target after a refresh ends. */
 void gallery_nav(int delta);             /* USB NAV; also closes the picker */

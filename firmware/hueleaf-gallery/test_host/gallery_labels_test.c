@@ -32,14 +32,14 @@ static void check_label(const uint8_t *text, size_t n)
 {
     uint8_t page[506]; size_t used;
     assert(gallery_selection_labels_read(0, 0, page, sizeof(page), &used) == ESP_OK);
-    size_t off = 17 + strlen(s_names[0]);
+    size_t off = 17 + strlen(gallery.names[0]);
     assert(page[12] == 1 && page[13] == 0 && page[off] == n);
     assert(used == off + 1 + n && !memcmp(page + off + 1, text, n));
 }
 int main(void)
 {
     assert(gallery_prepare() == ESP_OK);
-    s_n = 1; strcpy(s_names[0], "img-abc123.bin"); s_selected[0] = true;
+    gallery.count = 1; strcpy(gallery.names[0], "img-abc123.bin"); s_selected[0] = true;
     const uint8_t mixed[] = "夏日花园 Garden 🌿";
     make_label(mixed, sizeof(mixed) - 1); check_label(mixed, sizeof(mixed) - 1);
     /* No Unicode sequence gets shortened at the 255-byte boundary. */
@@ -49,7 +49,7 @@ int main(void)
     uint8_t page[506], old[506]; size_t used, old_used;
     assert(gallery_selection_read(0, 0, old, sizeof(old), &old_used) == ESP_OK);
     assert(gallery_selection_labels_read(0, 0, page, sizeof(page), &used) == ESP_OK);
-    assert(!memcmp(old, page, 15) && old_used == 17 + strlen(s_names[0]));
+    assert(!memcmp(old, page, 15) && old_used == 17 + strlen(gallery.names[0]));
     assert(!memcmp(old + 15, page + 15, old_used - 15));
     uint64_t token = page_token(page);
     make_label((const uint8_t *)"new", 3);
@@ -67,16 +67,16 @@ int main(void)
     make_label(mixed, sizeof(mixed) - 1); label_blob[0] = 'X'; check_label((const uint8_t *)"", 0);
     make_label(mixed, sizeof(mixed) - 1); label_blob[5 + sizeof(mixed) - 1] = 0; check_label((const uint8_t *)"", 0);
     label_size = 4; check_label((const uint8_t *)"", 0);
-    strcpy(s_names[0], "missing.bin"); check_label((const uint8_t *)"", 0);
+    strcpy(gallery.names[0], "missing.bin"); check_label((const uint8_t *)"", 0);
     /* Worst record: 63 filename bytes + 255 label bytes, always fits BLE. */
-    memset(s_names[0], 'a', 59); strcpy(s_names[0] + 59, ".bin");
+    memset(gallery.names[0], 'a', 59); strcpy(gallery.names[0] + 59, ".bin");
     make_label(longest, 255); check_label(longest, 255);
     assert(gallery_selection_labels_read(0, 0, page, 20, &used) == ESP_ERR_INVALID_ARG);
     /* 300 long labels cross pages; selection and filename identity survive. */
-    s_n = GALLERY_MAX;
-    for (int i = 0; i < s_n; i++) { snprintf(s_names[i], GALLERY_NAME_MAX, "img-%03d.bin", i); s_selected[i] = i % 2; }
+    gallery.count = GALLERY_MAX;
+    for (int i = 0; i < gallery.count; i++) { snprintf(gallery.names[i], GALLERY_NAME_MAX, "img-%03d.bin", i); s_selected[i] = i % 2; }
     int start = 0, pages = 0; token = 0;
-    while (start < s_n) {
+    while (start < gallery.count) {
         assert(gallery_selection_labels_read(start, token, page, sizeof(page), &used) == ESP_OK);
         assert(used <= 506 && page[8] == 44 && page[9] == 1);
         assert((page[10] | page[11] << 8) == start);
@@ -84,8 +84,8 @@ int main(void)
         size_t off = 15;
         for (int i = 0; i < count; i++) {
             assert(page[off++] == (start + i) % 2);
-            size_t n = page[off++]; assert(n == strlen(s_names[start + i]));
-            assert(!memcmp(page + off, s_names[start + i], n)); off += n;
+            size_t n = page[off++]; assert(n == strlen(gallery.names[start + i]));
+            assert(!memcmp(page + off, gallery.names[start + i], n)); off += n;
             assert(page[off++] == 255 && !memcmp(page + off, longest, 255)); off += 255;
         }
         assert(off == used); token = page_token(page); start += count; pages++;
@@ -94,7 +94,7 @@ int main(void)
     s_selected[0] = !s_selected[0];
     assert(gallery_selection_labels_read(1, token, page, sizeof(page), &used) == ESP_ERR_INVALID_STATE);
     assert(gallery_selection_labels_read(301, 0, page, sizeof(page), &used) == ESP_ERR_INVALID_STATE);
-    s_n = 0;
+    gallery.count = 0;
     assert(gallery_selection_labels_read(0, 0, page, sizeof(page), &used) == ESP_OK && used == 15);
     puts("OK labeled inventory, UTF-8, corruption, legacy compatibility and 300-image paging");
     return 0;

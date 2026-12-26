@@ -4,7 +4,7 @@ The device has only a 5x7 ASCII font, and card file names are ASCII-only, so
 the desktop tool renders each image's display name (any script, e.g. Chinese)
 into a small 1-bit bitmap and uploads it next to the image as
 img/.labels/<stem>.lbl. The firmware composes the picker page from these
-labels (no CJK font in flash). Layout constants below mirror gallery.c
+labels (no CJK font in flash). Layout constants below mirror gallery_layout.h
 (PK_*); render_page() follows the firmware drawing code step by step.
 
 Label file (little-endian):
@@ -22,7 +22,7 @@ MAGIC = b"HLL1"
 FONT_DIRS = ["/usr/share/fonts/opentype/noto", "/System/Library/Fonts", "/Library/Fonts", "C:/Windows/Fonts"]
 FONT_FILES = ["NotoSansCJK-Bold.ttc", "NotoSansCJK-Regular.ttc", "PingFang.ttc", "Hiragino Sans GB.ttc", "STHeiti Medium.ttc",
               "msyhbd.ttc", "msyh.ttc", "simhei.ttf"]
-# Picker layout (keep in sync with PK_* in firmware/hueleaf-gallery/main/gallery.c)
+# Picker layout (keep in sync with PK_* in firmware/hueleaf-gallery/main/gallery_layout.h)
 PK_ROWS, PK_ROW_H, PK_Y0 = 14, 40, 80
 PK_NUM_RIGHT, PK_LABEL_X = 58, 68
 LABEL_H, LABEL_W, LABEL_PX = 32, 404, 24

@@ -18,6 +18,15 @@
 
 ---
 
+## 图库与 USB 协议
+
+- `gallery.c` 负责导航任务、互斥和状态发布。`gallery_catalog.c` 维护目录与排序，`gallery_selection.c` 维护轮播名单和快照。渲染、选图和画面恢复分别由 `gallery_render.c`、`gallery_picker.c`、`gallery_persistence.c` 处理。
+- `proto.c` 负责收发帧、命令准入和提交重试。设备、图库、上传和无卡预览命令分别由 `proto_device.c`、`proto_gallery.c`、`proto_upload.c`、`proto_preview.c` 处理。请求和响应复用同一个缓冲区，写响应前须读完请求参数。
+- 图片原子提交后，固件在 SD 锁内取得图库锁，将新文件按名称插入 `index.txt` 指定顺序之后的区域，同步移动当前图片位置和轮播标记。未设置名单时新图参与轮播，自定义名单默认排除新图。上传不会请求刷屏。
+- 启动、删除和修改排序时完整扫描。目录读取不完整、名单存在未匹配的文件、新增文件名有大小写冲突或图库已满时，也会回退到完整扫描。`test_host/gallery_catalog_test.c` 对照重扫结果并统计模拟卡访问次数。
+
+---
+
 ## 🛠️ 构建与测试
 
 ### 1. 推荐工作区构建

@@ -27,6 +27,9 @@ cc -O1 -Wall -Iproto_stubs -I../main -DPROTO_SOURCE='"../main/proto.c"' \
 cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
     -DGALLERY_SOURCE='"../main/gallery.c"' gallery_test.c ../main/runtime_state.c -o /tmp/gallery_test
 /tmp/gallery_test
+cc -O1 -Wall -Wextra -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
+    gallery_catalog_test.c ../main/runtime_state.c -o /tmp/gallery_catalog_test
+/tmp/gallery_catalog_test
 cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
     gallery_refresh_test.c ../main/runtime_state.c -o /tmp/gallery_refresh_test
 /tmp/gallery_refresh_test

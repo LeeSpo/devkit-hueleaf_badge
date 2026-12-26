@@ -34,6 +34,10 @@ static int mock_mkdir(const char *p, mode_t m) { (void)p; (void)m; return 0; }
 #define unlink mock_unlink
 #define mkdir mock_mkdir
 #include PROTO_SOURCE
+#include "../main/proto_device.c"
+#include "../main/proto_gallery.c"
+#include "../main/proto_upload.c"
+#include "../main/proto_preview.c"
 #undef fopen
 #undef fflush
 #undef fsync
@@ -129,7 +133,15 @@ void gallery_list(void (*cb)(const char *,void *),void *p) {
     if (full_reply) for (int i=0;i<300;i++) cb("01234567890123456789012345678901234567890123456789012345678.bin",p);
 }
 void gallery_label_path(char *p,size_t n,const char *s) { snprintf(p,n,"/labels/%s",s); }
-int gallery_rescan(bool redraw) { assert(redraw == (order_writes != 0)); scans++; return 0; }
+static int image_commits;
+void gallery_image_committed(const char *name)
+{
+    runtime_snapshot_t v;
+    runtime_snapshot(&v);
+    assert(v.file_upload && v.storage && !strcmp(name, "photo.bin"));
+    image_commits++;
+}
+int gallery_rescan(bool redraw) { assert(redraw && order_writes); scans++; return 0; }
 esp_err_t gallery_show_name(const char *n) { (void)n; return ESP_OK; }
 void gallery_nav(int n) { (void)n; }
 void gallery_set_strip(bool b) { (void)b; }
@@ -167,9 +179,9 @@ static void complete(void) {
         assert(status(CMD_UP_DATA,p,n+4)==0);
     }
     assert(status(CMD_UP_END,NULL,0)==(failure ? -7 : 0));
-    int commits = replaces, rescans = scans;
+    int commits = replaces, rescans = scans, images = image_commits;
     assert(status(CMD_UP_END,NULL,0)==(failure ? -7 : 0));
-    assert(replaces==commits && scans==rescans);
+    assert(replaces==commits && scans==rescans && images==image_commits);
 }
 
 static void test_preview(void)
@@ -254,14 +266,14 @@ int main(void) {
     assert(s_up==old && s_up_size==oldsize && s_up_crc==oldcrc && !strcmp(s_up_final,final));
     s_up_off=UINT32_MAX-1; s_up_size=UINT32_MAX; put32(p,s_up_off);
     assert(status(CMD_UP_DATA,p,8)==-5 && s_up_off==UINT32_MAX-1);
-    s_up_size=oldsize; s_up_off=0; complete(); assert(replaces==1 && scans==1);
+    s_up_size=oldsize; s_up_off=0; complete(); assert(replaces==1 && image_commits==1 && !scans);
     /* Consecutive uploads (including overwrites) do not request a display or
      * restart: those stubs abort if ever reached. */
     for (int i=0; i<2; i++) { begin(); complete(); }
-    assert(replaces==3 && scans==3);
+    assert(replaces==3 && image_commits==3 && !scans);
     now_us += (int64_t)UPLOAD_LEASE_MS * 1000;
     assert(status(CMD_UP_END,NULL,0)==-5); /* stale ACK must not mask a missing BEGIN */
-    for (failure=1; failure<=3; failure++) { begin(); complete(); assert(replaces==3 && scans==3); }
+    for (failure=1; failure<=3; failure++) { begin(); complete(); assert(replaces==3 && image_commits==3 && !scans); }
     failure=0;
     int oldlocks=locks, oldprobes=probes;
     assert(runtime_display_begin());
@@ -335,25 +347,25 @@ int main(void) {
     assert(status(CMD_UP_DATA,max_data,sizeof(max_data))==0 && s_up_off==PROTO_MAX_PAYLOAD-4);
     assert(status(CMD_UP_DATA,max_data,sizeof(max_data))==0 && s_up_off==PROTO_MAX_PAYLOAD-4);
     complete();
-    /* reply() can also move response data from inside an RX packet. */
+    /* proto_reply() can also move response data from inside an RX packet. */
     for (size_t i=0;i<PROTO_MAX_PAYLOAD;i++) max_data[i]=(uint8_t)(i*13+5);
     memcpy(s_packet+12,max_data,PROTO_MAX_PAYLOAD);
     output_len=0;
-    reply(CMD_LOG,42,0,s_packet+12,REPLY_DATA_MAX);
+    proto_reply(CMD_LOG,42,0,s_packet+12,REPLY_DATA_MAX);
     assert(output_len==sizeof(s_packet) && !memcmp(output+16,max_data,REPLY_DATA_MAX));
     assert(get32(output+output_len-4)==proto_crc32(0,output+4,output_len-8));
     /* Exercise TX ring boundaries, trailing chunks and full binary payloads. */
     const size_t lengths[] = {492, 512, 513, 4096, REPLY_DATA_MAX};
     for (size_t i=0; i<sizeof(lengths)/sizeof(lengths[0]); i++) {
         output_len=0; tx_calls=0;
-        reply(CMD_LOG,42,0,max_data,lengths[i]);
+        proto_reply(CMD_LOG,42,0,max_data,lengths[i]);
         assert(output_len==20+lengths[i] && tx_calls>1);
         assert(!memcmp(output+16,max_data,lengths[i]));
         assert(get32(output+output_len-4)==proto_crc32(0,output+4,output_len-8));
     }
     /* A disconnected/full ring must stop sending, not spin forever. */
     output_len=0; tx_calls=0; tx_capacity=0;
-    reply(CMD_PING,42,0,NULL,0);
+    proto_reply(CMD_PING,42,0,NULL,0);
     assert(output_len==0 && tx_calls==1);
     tx_capacity=512;
     assert(proto_start()==ESP_ERR_NO_MEM && uninstalls==1);

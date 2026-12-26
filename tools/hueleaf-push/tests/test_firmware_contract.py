@@ -48,7 +48,7 @@ int main(void)
 
 
 def test_picker_preview_geometry_matches_firmware():
-    source = (FIRMWARE / "main/gallery.c").read_text()
+    source = (FIRMWARE / "main/gallery_layout.h").read_text()
     constants = {name: int(value) for name, value in
                  re.findall(r"^#define (PK_\w+)\s+(\d+)$", source, re.MULTILINE)}
     for name in ("PK_ROWS", "PK_ROW_H", "PK_Y0", "PK_NUM_RIGHT", "PK_LABEL_X"):

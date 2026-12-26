@@ -14,13 +14,13 @@ int main(void)
     assert(gallery_start_task() == ESP_OK);
     int before = shows, notified = notifications, commits = nvs_commits;
 
-    gallery_set_strip(s_strip);
-    assert(notifications == notified && !s_force);
+    gallery_set_strip(gallery.strip);
+    assert(notifications == notified && !gallery.force);
     assert(gallery_show_name("one.bin") == ESP_OK);
     run_gallery_once();
     assert(shows == before);
     gallery_nav(1); run_gallery_once();
-    assert(shows == before && s_cur == 0);
+    assert(shows == before && gallery.current == 0);
     gallery_nav(-1); run_gallery_once();
     assert(shows == before && nvs_commits == commits);
 
@@ -31,9 +31,9 @@ int main(void)
     assert(shown_byte() == frame_byte);
     gallery_rescan(true); run_gallery_once();
     assert(shows == before);
-    gallery_set_strip(!s_strip); run_gallery_once();
+    gallery_set_strip(!gallery.strip); run_gallery_once();
     assert(shows == ++before);
-    gallery_set_strip(s_strip); run_gallery_once();
+    gallery_set_strip(gallery.strip); run_gallery_once();
     assert(shows == before);
 
     /* Reading the clock/battery alone is not an independent refresh reason. */
@@ -42,7 +42,7 @@ int main(void)
     assert(shows == before);
 
     /* Covered ink must be restored, including selecting the very same file. */
-    assert(runtime_display_begin()); render_picker(0, 1, s_names);
+    assert(runtime_display_begin()); render_picker(0, 1, gallery.names);
     before = shows;
     assert(gallery_show_name("one.bin") == ESP_OK); run_gallery_once();
     assert(shows == ++before);
@@ -53,9 +53,9 @@ int main(void)
 
     /* Enabling the status strip intentionally refreshes a retained image
      * so its time/battery/position values are current. */
-    s_strip = true;
+    gallery.strip = true;
     gallery_boot_init(true); gallery_restore_remote("one.bin");
-    assert(shows == ++before && s_cur == 0);
+    assert(shows == ++before && gallery.current == 0);
     assert(gallery_show_name("one.bin") == ESP_OK); run_gallery_once();
     assert(shows == before);
     s_view.checksum ^= 1; gallery_boot_init(true);

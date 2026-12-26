@@ -60,9 +60,9 @@ int main(void)
     snprintf(selection_path,sizeof(selection_path),"%s/slideshow.txt",root);
     snprintf(temp_path,sizeof(temp_path),"%s/.slideshow.tmp",root);
     assert(gallery_prepare()==ESP_OK);
-    s_n=4;s_cur=0;
-    for(int i=0;i<4;i++)snprintf(s_names[i],GALLERY_NAME_MAX,"%c.bin",'a'+i);
-    selection_load();publish_state();
+    gallery.count=4;gallery.current=0;
+    for(int i=0;i<4;i++)snprintf(gallery.names[i],GALLERY_NAME_MAX,"%c.bin",'a'+i);
+    gallery_selection_load_locked();publish_state();
     assert(!s_selection_custom && !s_selection_fault);
     uint8_t page[8192],bits[GALLERY_SELECTION_BYTES]={5};size_t used;
     assert(gallery_selection_read(0,0,page,sizeof(page),&used)==ESP_OK);
@@ -75,10 +75,10 @@ int main(void)
     io_failure=0;
     check_file("HLSEL1\na.bin\nc.bin\n");
     assert(s_selected[0]&&!s_selected[1]&&s_selected[2]&&!s_selected[3]);
-    memset(s_selected,1,sizeof(s_selected));selection_load();assert(s_selected[0]&&!s_selected[1]);
+    memset(s_selected,1,sizeof(s_selected));gallery_selection_load_locked();assert(s_selected[0]&&!s_selected[1]);
     assert(s_selection_custom);
     char backup[280];snprintf(backup,sizeof(backup),"%s.bak",selection_path);
-    assert(!rename(selection_path,backup));selection_load();
+    assert(!rename(selection_path,backup));gallery_selection_load_locked();
     assert(s_selected[0]&&!s_selected[1]&&!s_selection_fault); /* rollback backup never becomes legacy all */
     /* Failed flush/write/sync/close/replace never changes either source. */
     for(io_failure=1;io_failure<=5;io_failure++) {
@@ -90,36 +90,36 @@ int main(void)
     io_failure=0;
     assert(gallery_selection_read(0,0,page,sizeof(page),&used)==ESP_OK);v=token(page);
     bits[0]=0;assert(gallery_selection_save(v,4,bits,1)==ESP_OK);
-    check_file("HLSEL1\n");selection_load();assert(s_selection_custom&&!s_selected[0]);
+    check_file("HLSEL1\n");gallery_selection_load_locked();assert(s_selection_custom&&!s_selected[0]);
     /* New upload is excluded, same-name overwrite and reordering are stable. */
-    s_n=5;strcpy(s_names[4],"new.bin");selection_load();assert(!s_selected[4]);
-    write_list("HLSEL1\na.bin\nc.bin\n");selection_load();
-    strcpy(s_names[0],"d.bin");strcpy(s_names[3],"a.bin");selection_load();
+    gallery.count=5;strcpy(gallery.names[4],"new.bin");gallery_selection_load_locked();assert(!s_selected[4]);
+    write_list("HLSEL1\na.bin\nc.bin\n");gallery_selection_load_locked();
+    strcpy(gallery.names[0],"d.bin");strcpy(gallery.names[3],"a.bin");gallery_selection_load_locked();
     assert(!s_selected[0]&&s_selected[2]&&s_selected[3]);
-    strcpy(s_names[2],"deleted-c.bin");selection_load();assert(!s_selected[2]&&s_selected[3]);
+    strcpy(gallery.names[2],"deleted-c.bin");gallery_selection_load_locked();assert(!s_selected[2]&&s_selected[3]);
     /* Old inventory token must reject stale paging and saves before writing. */
     assert(gallery_selection_read(0,0,page,sizeof(page),&used)==ESP_OK);v=token(page);
-    strcpy(s_names[1],"changed.bin");
+    strcpy(gallery.names[1],"changed.bin");
     assert(gallery_selection_read(1,v,page,sizeof(page),&used)==ESP_ERR_INVALID_STATE);
     assert(gallery_selection_save(v,5,bits,1)==ESP_ERR_INVALID_STATE);
     assert(gallery_selection_read(0,0,page,sizeof(page),&used)==ESP_OK);v=token(page);
     bits[0]=0x80;assert(gallery_selection_save(v,5,bits,1)==ESP_ERR_INVALID_ARG);
     const char *bad[]={"", "broken\n", "HLSEL1\n../a.bin\n", "HLSEL1\na.bin", "HLSEL1\n\n"};
     for(size_t i=0;i<sizeof(bad)/sizeof(bad[0]);i++) {
-        write_list(bad[i]);selection_load();assert(s_selection_fault&&auto_target(0)<0);
+        write_list(bad[i]);gallery_selection_load_locked();assert(s_selection_fault&&gallery_auto_target_locked(0)<0);
     }
     FILE *binary=fopen(selection_path,"wb");assert(binary);
     const char nul_line[]="HLSEL1\na.bin\0extra\n";
     assert(fwrite(nul_line,1,sizeof(nul_line)-1,binary)==sizeof(nul_line)-1);assert(!fclose(binary));
-    selection_load();assert(s_selection_fault);
+    gallery_selection_load_locked();assert(s_selection_fault);
     /* Malformed list can be repaired by an explicit save. */
     assert(gallery_selection_read(0,0,page,sizeof(page),&used)==ESP_OK && (page[14]&2));
     bits[0]=0;assert(gallery_selection_save(token(page),5,bits,1)==ESP_OK&&!s_selection_fault);
     /* Full capacity: long filenames exceed a single protocol payload; 64-record
      * pages carry everything; one tiny bitset commits all 300 names atomically. */
-    s_n=GALLERY_MAX;s_selection_fault=false;s_selection_custom=false;
-    for(int i=0;i<s_n;i++) {
-        snprintf(s_names[i],GALLERY_NAME_MAX,"%054d.bin",i);
+    gallery.count=GALLERY_MAX;s_selection_fault=false;s_selection_custom=false;
+    for(int i=0;i<gallery.count;i++) {
+        snprintf(gallery.names[i],GALLERY_NAME_MAX,"%054d.bin",i);
         s_selected[i]=true;
     }
     int start=0,pages=0;v=0;
@@ -130,10 +130,10 @@ int main(void)
         size_t off=15;
         for(int i=0;i<count;i++) {
             assert(page[off]==1);size_t n=page[off+1];off+=2;
-            assert(n==strlen(s_names[start+i])&&!memcmp(page+off,s_names[start+i],n));off+=n;
+            assert(n==strlen(gallery.names[start+i])&&!memcmp(page+off,gallery.names[start+i],n));off+=n;
         }
         assert(off==used);start+=count;pages++;
-    } while(start<s_n);
+    } while(start<gallery.count);
     assert(pages==5);
     /* Exercise real text output using the same sandbox paths as selection. */
     uint8_t order[2*GALLERY_MAX];
@@ -141,32 +141,32 @@ int main(void)
         int id=GALLERY_MAX-i-1;
         order[2*i]=id; order[2*i+1]=id>>8;
     }
-    assert(gallery_order_save(v+1,s_n,order,sizeof(order))==ESP_ERR_INVALID_STATE);
-    assert(gallery_order_save(v,s_n-1,order,2)==ESP_ERR_INVALID_ARG);
-    assert(gallery_order_save(v,s_n,order,sizeof(order)-1)==ESP_ERR_INVALID_ARG);
+    assert(gallery_order_save(v+1,gallery.count,order,sizeof(order))==ESP_ERR_INVALID_STATE);
+    assert(gallery_order_save(v,gallery.count-1,order,2)==ESP_ERR_INVALID_ARG);
+    assert(gallery_order_save(v,gallery.count,order,sizeof(order)-1)==ESP_ERR_INVALID_ARG);
     order[0]=order[2];
-    assert(gallery_order_save(v,s_n,order,sizeof(order))==ESP_ERR_INVALID_ARG);
+    assert(gallery_order_save(v,gallery.count,order,sizeof(order))==ESP_ERR_INVALID_ARG);
     order[0]=(uint8_t)(GALLERY_MAX-1);
     for (io_failure=1;io_failure<=5;io_failure++) {
-        assert(gallery_order_save(v,s_n,order,sizeof(order))==ESP_FAIL);
+        assert(gallery_order_save(v,gallery.count,order,sizeof(order))==ESP_FAIL);
         check_file("HLSEL1\n");
     }
     io_failure=0;
-    assert(gallery_order_save(v,s_n,order,sizeof(order))==ESP_OK);
+    assert(gallery_order_save(v,gallery.count,order,sizeof(order))==ESP_OK);
     FILE *index_file=fopen(selection_path,"rb"); assert(index_file);
-    for (int i=s_n-1;i>=0;i--) {
+    for (int i=gallery.count-1;i>=0;i--) {
         char line[GALLERY_NAME_MAX+1];
         assert(fgets(line,sizeof(line),index_file));
         line[strcspn(line,"\n")]=0;
-        assert(!strcmp(line,s_names[i]));
+        assert(!strcmp(line,gallery.names[i]));
     }
     assert(ftell(index_file)==17700 && fgetc(index_file)==EOF);
     fclose(index_file);
     memset(bits,0xff,sizeof(bits));bits[sizeof(bits)-1]=0x0f;
     assert(gallery_selection_save(v,GALLERY_MAX,bits,sizeof(bits))==ESP_OK);
-    memset(s_selected,0,sizeof(s_selected));selection_load();
-    for(int i=0;i<s_n;i++)assert(s_selected[i]);
-    s_n=0;
+    memset(s_selected,0,sizeof(s_selected));gallery_selection_load_locked();
+    for(int i=0;i<gallery.count;i++)assert(s_selected[i]);
+    gallery.count=0;
     assert(gallery_selection_read(0,0,page,sizeof(page),&used)==ESP_OK);
     assert(gallery_selection_save(token(page),0,bits,0)==ESP_OK);
     check_file("HLSEL1\n");
