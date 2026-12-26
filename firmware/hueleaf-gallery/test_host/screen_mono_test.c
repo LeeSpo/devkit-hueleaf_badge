@@ -84,6 +84,32 @@ static esp_err_t card_read(void *ctx, uint8_t *out, size_t cap, size_t *received
 #endif
 static void assert_unlocked(void) { assert(!spi_locked && !mutex_locked); }
 
+static void test_staged_frame(void)
+{
+    unsigned ref_before = refreshes;
+    uint8_t pixels[4096];
+    memset(pixels, 0x65, sizeof(pixels));
+    assert(screen_driver_frame_begin() == ESP_OK);
+    assert(!spi_locked && mutex_locked);
+    assert(screen_driver_frame_write(pixels, sizeof(pixels)) == ESP_OK);
+    assert(screen_driver_frame_end(false) == ESP_OK);
+    assert(refreshes == ref_before);
+    assert_unlocked();
+
+    assert(screen_driver_frame_begin() == ESP_OK);
+    for (size_t off = 0; off < SCREEN_FRAME_BYTES;) {
+        size_t n = SCREEN_FRAME_BYTES - off;
+        if (n > sizeof(pixels)) n = sizeof(pixels);
+        assert(screen_driver_frame_write(pixels, n) == ESP_OK);
+        off += n;
+    }
+    assert(refreshes == ref_before && dtm_bytes == SCREEN_FRAME_BYTES);
+    assert(screen_driver_frame_end(true) == ESP_OK);
+    assert(refreshes == ref_before + 1 && !ram_lut && !mono_fast_active());
+    for (size_t i = 0; i < sizeof(got); ++i) assert(got[i] == 0x65);
+    assert_unlocked();
+}
+
 static void check_patch(screen_mono_region_t region, const uint8_t *pixels, size_t len)
 {
     uint8_t before[SCREEN_MONO_BYTES];
@@ -239,6 +265,7 @@ int main(void)
     puts("OK actual screen driver: compact UI/OTP fallback, shared TF SPI, colour transitions, sleep/resume, failure propagation");
 #endif
     test_regions();
+    test_staged_frame();
     puts("OK black/white regions: packing, unaligned edges, bounds, unchanged frames, cleanup and recovery");
     return 0;
 }

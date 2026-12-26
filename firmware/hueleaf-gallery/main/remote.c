@@ -40,7 +40,7 @@ static RTC_DATA_ATTR struct {
 } s_retained;
 static char s_image[GALLERY_NAME_MAX];
 static bool s_light, s_enabled, s_ready, s_success, s_fault, s_initializing;
-static bool s_cooldown_boot, s_tx_wait;
+static bool s_cooldown_boot, s_tx_wait, s_cardless;
 static bool s_render_event, s_render_success;
 static uint16_t s_render_id;
 static uint32_t s_render_epoch;
@@ -178,6 +178,18 @@ void remote_startup_failed(void)
 {
     LOCK(); s_initializing = false; s_fault = true; s_policy.phase = REMOTE_FAULT; UNLOCK();
 }
+void remote_cardless(bool waiting)
+{
+    /* USB is usable, but the gallery and queued local actions are not ready.
+     * Allow the ordinary idle deadline to put the board to sleep. */
+    LOCK();
+    s_cardless = waiting;
+    s_initializing = !waiting;
+    if (waiting && s_policy.phase == REMOTE_WAIT)
+        s_policy.deadline_ms = now_ms() + s_policy.options.wait_ms;
+    UNLOCK();
+}
+
 void remote_ready(void)
 {
     LOCK();
@@ -253,6 +265,7 @@ static bool enter_sleep(void)
     if (!admitted) return false;
     LOCK();
     bool connected = s_policy.connected;
+    bool cardless = s_cardless;
     bool due = s_policy.phase == REMOTE_SLEEP && !s_initializing;
     UNLOCK();
     if (!due || usb_serial_jtag_is_connected() || ble_remote_pending()) { runtime_sleep_end(); return false; }
@@ -271,13 +284,16 @@ static bool enter_sleep(void)
         if (remaining < 0 && slideshow_due()) remaining = 0;
         s_slide_due_us = remaining >= 0 ? (int64_t)esp_rtc_get_time_us() + remaining * 1000 : 0;
     }
+    /* No TF means no scheduled image. Do not rearm an overdue slideshow
+     * timer, but leave the deadline intact if sleep is cancelled. */
+    int64_t slide_due = cardless ? 0 : s_slide_due_us;
     int64_t rtc_now = esp_rtc_get_time_us();
     bool resume_cooldown = probe && s_cooldown_due_us > rtc_now;
     bool cooldown = resume_cooldown || (!probe && !s_success && !s_cooldown_boot &&
         s_policy.options.cooldown_ms && s_missed + 1 >= s_policy.options.cooldown_after);
     int64_t cool_due = resume_cooldown ? s_cooldown_due_us :
         rtc_now + (int64_t)s_policy.options.cooldown_ms * 1000;
-    if (cooldown && s_slide_due_us && s_slide_due_us <= cool_due) cooldown = false;
+    if (cooldown && slide_due && slide_due <= cool_due) cooldown = false;
     if (!cooldown) {
         err = tap_wake_prepare();
         if (err == ESP_ERR_NOT_FINISHED) {
@@ -288,14 +304,17 @@ static bool enter_sleep(void)
     if (connected) ble_remote_disconnect();
     err = ble_remote_stop(); if (err != ESP_OK) goto fail;
     ble_stopped = true;
+    if (screen_driver_initialized()) {
+        err = screen_driver_deep_sleep();
+        if (err != ESP_OK) goto fail;
+    }
     if (gallery_is_ready()) {
-        if (screen_driver_initialized()) { err = screen_driver_deep_sleep(); if (err != ESP_OK) goto fail; }
         sd_lock(); err = tf_card_unmount(); sd_unlock(); if (err != ESP_OK) goto fail;
     }
     err = board_sleep_prepare(); if (err != ESP_OK) goto fail;
     if (usb_serial_jtag_is_connected()) { err = ESP_ERR_NOT_FINISHED; goto fail; }
     err = usb_wake_prepare(); if (err != ESP_OK) goto fail;
-    int64_t target_us = cooldown ? cool_due : s_slide_due_us;
+    int64_t target_us = cooldown ? cool_due : slide_due;
     int64_t remaining_us = target_us ? target_us - (int64_t)esp_rtc_get_time_us() : -1;
     if (target_us && remaining_us < 1000) remaining_us = 1000;
     err = esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
@@ -311,7 +330,7 @@ static bool enter_sleep(void)
     s_retained.magic = RETAIN_MAGIC; s_retained.inverse = ~RETAIN_MAGIC; s_retained.version = 2;
     s_retained.missed = cooldown ? 0 : s_missed; s_retained.wakes = s_wakes;
     s_retained.slide_minutes = s_slide_minutes;
-    s_retained.slide_due_us = s_slide_due_us; s_retained.cooldown = cooldown;
+    s_retained.slide_due_us = slide_due; s_retained.cooldown = cooldown;
     s_retained.cooldown_due_us = cooldown ? cool_due : 0;
     strlcpy(s_retained.name, s_image, sizeof(s_retained.name)); retain_hash(s_retained.digest);
     ESP_LOGI(TAG, "deep sleep timer_us=%lld missed=%lu cooldown=%d image=%s; keep image",
@@ -327,10 +346,10 @@ fail:
     if (gallery_is_ready()) {
         sd_lock(); esp_err_t mount = tf_card_is_mounted() ? ESP_OK : tf_card_mount(); sd_unlock();
         if (mount != ESP_OK) { err = mount; retry = false; }
-        if (screen_driver_initialized()) {
-            esp_err_t resume = screen_driver_resume();
-            if (resume != ESP_OK) { err = resume; retry = false; }
-        }
+    }
+    if (screen_driver_initialized()) {
+        esp_err_t resume = screen_driver_resume();
+        if (resume != ESP_OK) { err = resume; retry = false; }
     }
     if (retry && ble_stopped) {
         esp_err_t restart = ble_remote_start(s_key, s_provisioned);
@@ -460,15 +479,15 @@ static bool tick(void)
     bool blocked = usb_wake_blocked();
     bool probe = usb_wake_probe_only();
     runtime_snapshot_t snap; runtime_snapshot(&snap);
-    LOCK(); bool initializing = s_initializing; UNLOCK();
+    LOCK(); bool initializing = s_initializing, cardless = s_cardless; UNLOCK();
     bool host = usb_serial_jtag_is_connected();
-    if (usb_keep_awake(initializing || blocked || host) != ESP_OK) {
+    if (usb_keep_awake(initializing || cardless || blocked || host) != ESP_OK) {
         remote_startup_failed(); return false;
     }
     bool busy = blocked || initializing || snap.slideshow_fault || tf_card_has_fault() || snap.display || snap.storage || snap.session || snap.file_upload || s_tx_wait || runtime_remote_operation_pending() || ble_remote_pending();
     LOCK();
     if (probe && !blocked && !s_policy.connected) s_policy.phase = REMOTE_SLEEP;
-    if (!s_ready && !s_policy.connected && s_slide_due_us && (int64_t)esp_rtc_get_time_us() >= s_slide_due_us)
+    if (!s_ready && !s_cardless && !s_initializing && !s_policy.connected && s_slide_due_us && (int64_t)esp_rtc_get_time_us() >= s_slide_due_us)
         s_policy.phase = REMOTE_SLEEP;
     bool due = remote_policy_step(&s_policy, now_ms(), busy, host);
     UNLOCK();

@@ -1,6 +1,6 @@
-/* Startup keeps USB diagnostics available while storage and the display state
- * are prepared. Pending OTA images are accepted only after synchronous render
- * and worker creation; failed pending images roll back. */
+/* Startup keeps USB available while storage and the display are prepared.
+ * Pending OTA images must render synchronously and start the gallery workers
+ * when TF is present. Failed pending images roll back. */
 #include <string.h>
 #include "axp2101.h"
 #include "board.h"
@@ -106,6 +106,28 @@ static esp_err_t mount_tf(int tries)
     return e;
 }
 
+static void wait_tf_with_usb_preview(void)
+{
+    proto_set_preview_ready(true);
+    usb_wake_ready();
+    remote_cardless(true);
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        if (!runtime_io_begin()) continue;
+        sd_lock();
+        runtime_snapshot_t state;
+        runtime_snapshot(&state);
+        bool mounted = !state.display && !tf_card_has_fault() && tf_card_mount() == ESP_OK;
+        if (mounted) {
+            proto_set_preview_ready(false);
+            remote_cardless(false);
+        }
+        sd_unlock();
+        runtime_io_end();
+        if (mounted) return;
+    }
+}
+
 static void startup_failed(bool pending, const char *step)
 {
     ESP_LOGE(TAG, "startup failed: %s", step);
@@ -125,7 +147,7 @@ void app_main(void)
     ESP_LOGI(TAG, "HueLeaf gallery %s", HL_FW_VERSION);
     esp_err_t nvs = nvs_flash_init();
     if (nvs != ESP_OK) ESP_LOGE(TAG, "NVS init %s: running without persistence", esp_err_to_name(nvs));
-    const bool pending = pending_verify();
+    bool pending = pending_verify();
     gallery_boot_init(!pending && esp_reset_reason() == ESP_RST_DEEPSLEEP);
     remote_boot_init(pending);
     esp_err_t err = board_init();
@@ -146,15 +168,22 @@ void app_main(void)
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     esp_err_t tf = mount_tf(3);
     apply_cfg_early();
-    if (!remote_light_boot() && screen_driver_init() != ESP_OK) { startup_failed(pending, "display"); return; }
-    if (tf != ESP_OK && remote_light_boot()) {
-        ESP_LOGE(TAG, "no TF after remote authentication; remain diagnostic, keep image");
-        usb_wake_ready(); remote_ready(); remote_start();
-        return;
+    const bool light_boot = remote_light_boot();
+    if ((!light_boot || tf != ESP_OK) && screen_driver_init() != ESP_OK) {
+        startup_failed(pending, "display"); return;
     }
     if (tf != ESP_OK) {
-        if (gallery_show_message_no_tf() != ESP_OK) { startup_failed(pending, "no-TF display"); return; }
-        while (tf_card_mount() != ESP_OK) vTaskDelay(pdMS_TO_TICKS(2000));
+        if (!light_boot && gallery_show_message_no_tf() != ESP_OK) {
+            startup_failed(pending, "no-TF display"); return;
+        }
+        if (pending) {
+            if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+                startup_failed(true, "OTA validation"); return;
+            }
+            pending = false;
+        }
+        ESP_LOGI(TAG, "USB preview ready while waiting for TF");
+        wait_tf_with_usb_preview();
     }
     sd_lock();
     bool recovered = file_store_recover_tree(GALLERY_DIR);
@@ -169,7 +198,7 @@ void app_main(void)
     if (gallery_init() != ESP_OK) { startup_failed(pending, "gallery init"); return; }
     char previous[GALLERY_NAME_MAX];
     remote_image(previous, sizeof(previous));
-    if (!pending && remote_light_boot())
+    if (!pending && light_boot)
         err = gallery_restore_remote(previous);
     else if (!pending && slideshow_pmic_boot_name(previous, sizeof(previous)))
         err = gallery_restore_retained(previous);

@@ -12,7 +12,7 @@
 static char root[]="/tmp/hl-selection-XXXXXX", selection_path[256], temp_path[256];
 static int io_failure;
 static char *map_selection(const char *p)
-{ return strstr(p,".slideshow.tmp") ? temp_path : selection_path; }
+{ return strstr(p,".tmp") ? temp_path : selection_path; }
 static FILE *selection_open(const char *p,const char *m) { return fopen(map_selection(p),m); }
 static int selection_unlink(const char *p) { return unlink(map_selection(p)); }
 static int selection_sync(int fd) { return io_failure==1 ? -1 : fsync(fd); }
@@ -135,6 +135,33 @@ int main(void)
         assert(off==used);start+=count;pages++;
     } while(start<s_n);
     assert(pages==5);
+    /* Exercise real text output using the same sandbox paths as selection. */
+    uint8_t order[2*GALLERY_MAX];
+    for (int i=0;i<GALLERY_MAX;i++) {
+        int id=GALLERY_MAX-i-1;
+        order[2*i]=id; order[2*i+1]=id>>8;
+    }
+    assert(gallery_order_save(v+1,s_n,order,sizeof(order))==ESP_ERR_INVALID_STATE);
+    assert(gallery_order_save(v,s_n-1,order,2)==ESP_ERR_INVALID_ARG);
+    assert(gallery_order_save(v,s_n,order,sizeof(order)-1)==ESP_ERR_INVALID_ARG);
+    order[0]=order[2];
+    assert(gallery_order_save(v,s_n,order,sizeof(order))==ESP_ERR_INVALID_ARG);
+    order[0]=(uint8_t)(GALLERY_MAX-1);
+    for (io_failure=1;io_failure<=5;io_failure++) {
+        assert(gallery_order_save(v,s_n,order,sizeof(order))==ESP_FAIL);
+        check_file("HLSEL1\n");
+    }
+    io_failure=0;
+    assert(gallery_order_save(v,s_n,order,sizeof(order))==ESP_OK);
+    FILE *index_file=fopen(selection_path,"rb"); assert(index_file);
+    for (int i=s_n-1;i>=0;i--) {
+        char line[GALLERY_NAME_MAX+1];
+        assert(fgets(line,sizeof(line),index_file));
+        line[strcspn(line,"\n")]=0;
+        assert(!strcmp(line,s_names[i]));
+    }
+    assert(ftell(index_file)==17700 && fgetc(index_file)==EOF);
+    fclose(index_file);
     memset(bits,0xff,sizeof(bits));bits[sizeof(bits)-1]=0x0f;
     assert(gallery_selection_save(v,GALLERY_MAX,bits,sizeof(bits))==ESP_OK);
     memset(s_selected,0,sizeof(s_selected));selection_load();

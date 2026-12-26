@@ -76,9 +76,10 @@ bool tf_card_is_mounted(void) { return mounted; }
 bool tf_card_has_fault(void) { return false; }
 esp_err_t tf_card_mount(void) { mounted=true; return ESP_OK; }
 esp_err_t tf_card_unmount(void) { idle(); mounted=false; return ESP_OK; }
-bool screen_driver_initialized(void) { return ready; }
-esp_err_t screen_driver_deep_sleep(void) { idle(); return fail_stage==2 ? ESP_FAIL : ESP_OK; }
-esp_err_t screen_driver_resume(void) { return ESP_OK; }
+static int panel_sleeps, panel_resumes;
+bool screen_driver_initialized(void) { return ready || s_cardless; }
+esp_err_t screen_driver_deep_sleep(void) { panel_sleeps++; idle(); return fail_stage==2 ? ESP_FAIL : ESP_OK; }
+esp_err_t screen_driver_resume(void) { panel_resumes++; return ESP_OK; }
 bool gallery_is_ready(void) { return ready; }
 bool gallery_sleep_begin(void) { return runtime_sleep_begin(); }
 bool gallery_picker_open(void) { return false; }
@@ -156,7 +157,7 @@ static void boot_clear(void)
 {
     pm_locked=0; s_usb_awake=false;
     s_enabled=s_ready=s_initializing=s_success=s_fault=s_tx_wait=false;
-    s_light=s_cooldown_boot=false; s_slide_due_us=0; s_image[0]=0;
+    s_cardless=s_light=s_cooldown_boot=false; s_slide_due_us=0; s_image[0]=0;
     s_local_action=BUTTON_NONE;
     s_task=NULL; ready=false; runtime_set_ready(false); s_policy=(remote_policy_t){0};
 }
@@ -324,6 +325,32 @@ int main(void)
     assert(remote_wait()==ESP_OK && s_fault && s_initializing);
     assert(!tick());
     wake_poll_error=ESP_OK;
+
+    /* A ready USB preview keeps enumeration alive but permits deep sleep.
+     * Mount I/O, active display and a connected host each veto admission. */
+    boot_clear();
+    mounted=false;
+    assert(remote_init()==ESP_OK);
+    s_slide_due_us=rtc_us-1;
+    remote_cardless(true);
+    assert(!tick() && !s_initializing && pm_locked && !ready);
+    usb=true;
+    time_us+=60000000;
+    assert(!tick() && pm_locked);
+    usb=false;
+    assert(runtime_display_begin() && !tick()); runtime_display_end();
+    assert(runtime_io_begin() && !tick());
+    remote_cardless(false);
+    runtime_io_end();
+    assert(s_initializing && !tick()); /* mount succeeded: protected during startup */
+    remote_cardless(true);
+    time_us+=60000000;
+    int slept=panel_sleeps, resumed=panel_resumes;
+    usb_prepare_error=ESP_ERR_NOT_FINISHED;
+    assert(!tick() && !s_fault && !mounted && panel_resumes==resumed+1);
+    usb_prepare_error=ESP_OK;
+    sleep_now();
+    assert(panel_sleeps==slept+2 && !s_retained.slide_due_us && !timer_armed);
 
     /* USB can disable remote management for the next v2 boot. */
     usb = true;

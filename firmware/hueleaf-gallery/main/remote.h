@@ -11,6 +11,8 @@ esp_err_t remote_init(void);
 /* Lightweight wait for BLE authentication, USB attachment or a physical key. */
 esp_err_t remote_wait(void);
 esp_err_t remote_start(void);
+/* Leave cardless mode while holding runtime I/O admission, before gallery startup. */
+void remote_cardless(bool waiting);
 void remote_ready(void);
 void remote_restore_deadline(void);
 void remote_startup_failed(void);

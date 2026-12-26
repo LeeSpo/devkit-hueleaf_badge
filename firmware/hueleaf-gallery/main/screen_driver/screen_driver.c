@@ -32,6 +32,8 @@ typedef struct {
     spi_device_handle_t spi;
     SemaphoreHandle_t lock;
     bool inited;
+    bool frame_open;
+    size_t frame_remaining;
 } screen_ctx_t;
 
 static screen_ctx_t s_ctx;
@@ -379,6 +381,60 @@ esp_err_t screen_driver_init(void)
     return ESP_OK;
 }
 
+static esp_err_t begin_otp_frame(void)
+{
+    ESP_RETURN_ON_ERROR(panel_six_color_init(), TAG, "six-color init");
+    ESP_RETURN_ON_ERROR(write_cmd(0x10), TAG, "DTM");
+    return wait_busy();
+}
+
+esp_err_t screen_driver_frame_begin(void)
+{
+    if (!s_ctx.inited || s_ctx.frame_open) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
+    board_spi_lock();
+    esp_err_t err = begin_otp_frame();
+    mono_fast_forget();
+    if (err != ESP_OK) err = finish_panel_operation(err);
+    board_spi_unlock();
+    if (err == ESP_OK) {
+        s_ctx.frame_open = true;
+        s_ctx.frame_remaining = SCREEN_FRAME_BYTES;
+    } else {
+        xSemaphoreGive(s_ctx.lock);
+    }
+    return err;
+}
+
+esp_err_t screen_driver_frame_write(const uint8_t *data, size_t len)
+{
+    if (!s_ctx.frame_open) return ESP_ERR_INVALID_STATE;
+    if (!len || len > s_ctx.frame_remaining) return ESP_ERR_INVALID_SIZE;
+    board_spi_lock();
+    esp_err_t err = write_data(data, len);
+    board_spi_unlock();
+    if (err == ESP_OK) s_ctx.frame_remaining -= len;
+    return err;
+}
+
+esp_err_t screen_driver_frame_end(bool refresh)
+{
+    if (!s_ctx.frame_open) return ESP_ERR_INVALID_STATE;
+    board_spi_lock();
+    esp_err_t err;
+    if (refresh) {
+        err = s_ctx.frame_remaining == 0 ? panel_refresh() : ESP_ERR_INVALID_SIZE;
+        err = finish_panel_operation(err);
+    } else {
+        /* Exit DTM and restore controller state without driving the panel. */
+        err = recover_panel();
+    }
+    board_spi_unlock();
+    s_ctx.frame_open = false;
+    xSemaphoreGive(s_ctx.lock);
+    return err;
+}
+
 static esp_err_t fill_screen(screen_color_t color, screen_upload_report_t *report)
 {
     if (!s_ctx.inited) {
@@ -389,9 +445,7 @@ static esp_err_t fill_screen(screen_color_t color, screen_upload_report_t *repor
     board_spi_lock();
 
     const TickType_t started = xTaskGetTickCount();
-    esp_err_t err = panel_six_color_init();
-    if (err == ESP_OK) err = write_cmd(0x10);
-    if (err == ESP_OK) err = wait_busy();
+    esp_err_t err = begin_otp_frame();
     if (err == ESP_OK) {
         err = write_solid(color_byte(color), SCREEN_FRAME_BYTES);
     }
@@ -471,9 +525,7 @@ static esp_err_t show_otp_stream(const uint8_t *head, size_t head_len,
     if (!read_cb || head_len > SCREEN_FRAME_BYTES || (head_len && !head)) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(s_ctx.lock, portMAX_DELAY);
     board_spi_lock();
-    esp_err_t err = panel_six_color_init();
-    if (err == ESP_OK) err = write_cmd(0x10);
-    if (err == ESP_OK) err = wait_busy();
+    esp_err_t err = begin_otp_frame();
     if (err == ESP_OK && head_len) err = write_data(head, head_len);
     if (err == ESP_OK) {
         err = stream_bytes(s_spi_tx, sizeof(s_spi_tx), SCREEN_FRAME_BYTES - head_len,

@@ -20,6 +20,9 @@ esp_err_t gallery_selection_labels_read(uint16_t start, uint64_t token, uint8_t 
 /* Compact bitset refers to the exact snapshot token, never stale indices.
  * Caller owns runtime storage admission; saves an explicit list, even empty. */
 esp_err_t gallery_selection_save(uint64_t token, uint16_t total, const uint8_t *bits, size_t len);
+/* Write index.txt from little-endian u16 indices in the exact snapshot.
+ * Caller owns runtime storage admission and rescans after success. */
+esp_err_t gallery_order_save(uint64_t token, uint16_t total, const uint8_t *indices, size_t len);
 /* Serialises all TF access (gallery render, USB protocol, firmware update). */
 void sd_lock(void);
 void sd_unlock(void);
@@ -60,6 +63,8 @@ void gallery_set_strip(bool on);
 void gallery_get_state(int *cur, int *n, char *name, size_t cap, bool *strip);
 void gallery_list(void (*cb)(const char *name, void *ctx), void *ctx);
 esp_err_t gallery_show_ui_frame(uint8_t *frame);  /* B/W UI screens */
+/* Caller owns the display guard. Invalidate the recorded TF image before a redraw. */
+bool gallery_invalidate_view(void);
 /* Full-screen CJK message pages (blocking). */
 esp_err_t gallery_show_message_no_tf(void);
 

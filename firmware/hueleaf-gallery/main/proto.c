@@ -22,8 +22,6 @@
 #include "slideshow.h"
 #include "remote.h"
 
-/* Startup publishes readiness only after gallery initialization completes. */
-extern bool gallery_is_ready(void);
 #include "logbuf.h"
 #include "pcf8563.h"
 #include "screen_driver.h"
@@ -131,10 +129,119 @@ static char s_up_final[96];
 #define UP_TMP_LBL GALLERY_LABEL_DIR "/.upload.tmp"
 static const char *up_tmp(void) { return s_up_kind == 1 ? UP_TMP_FW : s_up_kind == 2 ? UP_TMP_LBL : UP_TMP_IMG; }
 
+#define PREVIEW_TIMEOUT_MS 15000
+static bool s_preview_ready;
+static struct {
+    int64_t deadline_ms;
+    uint32_t offset, last_size, crc, running_crc;
+    int32_t result;
+    bool finished;
+} s_preview;
+
+void proto_set_preview_ready(bool ready)
+{
+    __atomic_store_n(&s_preview_ready, ready, __ATOMIC_RELEASE);
+}
+
+static bool preview_ready(void)
+{
+    return __atomic_load_n(&s_preview_ready, __ATOMIC_ACQUIRE);
+}
+
+static esp_err_t preview_close(bool refresh)
+{
+    esp_err_t err = screen_driver_frame_end(refresh);
+    s_preview.deadline_ms = 0;
+    runtime_display_end();
+    return err;
+}
+
+static void preview_touch(void)
+{
+    s_preview.deadline_ms = esp_timer_get_time() / 1000 + PREVIEW_TIMEOUT_MS;
+}
+
+static int32_t preview_begin(const uint8_t *p, uint32_t len)
+{
+    if (len != 4) return -5;
+    if (s_preview.deadline_ms) (void)preview_close(false);
+    /* The card mount retry holds this lock and skips SPI while we own display. */
+    sd_lock();
+    bool ready = preview_ready();
+    bool admitted = ready && runtime_display_begin();
+    sd_unlock();
+    if (!admitted) return ready ? -9 : -8;
+    memset(&s_preview, 0, sizeof(s_preview));
+    if (screen_driver_frame_begin() != ESP_OK) {
+        runtime_display_end();
+        return -7;
+    }
+    s_preview.crc = get32(p);
+    preview_touch();
+    return 0;
+}
+
+static int32_t preview_data(const uint8_t *p, uint32_t len)
+{
+    if (!s_preview.deadline_ms || len <= 4) return -5;
+    uint32_t off = get32(p), n = len - 4;
+    if (n == s_preview.last_size && off == s_preview.offset - n) {
+        preview_touch();
+        return 0; /* The ACK for the last chunk may have been lost. */
+    }
+    if (off != s_preview.offset || n > SCREEN_FRAME_BYTES - off) return -5;
+    const unsigned inks = 0x6fu; /* controller codes 0, 1, 2, 3, 5, 6 */
+    for (uint32_t i = 4; i < len; ++i) {
+        if (!(inks & (1u << (p[i] >> 4))) || !(inks & (1u << (p[i] & 15)))) return -5;
+    }
+    if (screen_driver_frame_write(p + 4, n) != ESP_OK) {
+        (void)preview_close(false);
+        return -7;
+    }
+    s_preview.running_crc = proto_crc32(s_preview.running_crc, p + 4, n);
+    s_preview.offset += n;
+    s_preview.last_size = n;
+    preview_touch();
+    return 0;
+}
+
+static int32_t preview_end(const uint8_t *p, uint32_t len)
+{
+    if (len != 4 || get32(p) != s_preview.crc) return -5;
+    if (!s_preview.deadline_ms) return s_preview.finished ? s_preview.result : -5;
+    int32_t result = 0;
+    if (s_preview.offset != SCREEN_FRAME_BYTES || s_preview.running_crc != s_preview.crc) result = -2;
+    else if (!gallery_invalidate_view()) result = -7;
+    if (preview_close(result == 0) != ESP_OK && result == 0) result = -7;
+    s_preview.finished = true;
+    s_preview.result = result;
+    return result;
+}
+
 static void list_cb(const char *name, void *ctx)
 {
     char *out = ctx; size_t l = strlen(out);
     if (l + strlen(name) + 2 < PROTO_MAX_PAYLOAD - 8) { strcat(out, name); strcat(out, "\n"); }
+}
+
+/* One host request at a time. Only replay an immediate retry of the same
+ * commit, before storage admission: an order change can start a refresh. */
+static struct {
+    uint8_t cmd, seq;
+    uint32_t len, payload_crc;
+    int32_t status;
+    int64_t until_ms;
+} s_commit;
+
+static void commit_reply(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len, int32_t status)
+{
+    s_commit.cmd = cmd;
+    s_commit.seq = seq;
+    s_commit.len = len;
+    s_commit.payload_crc = proto_crc32(0, p, len);
+    s_commit.status = status;
+    s_commit.until_ms = esp_timer_get_time() / 1000 + UPLOAD_LEASE_MS;
+    reply(cmd, seq, status, NULL, 0);
 }
 
 static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
@@ -143,6 +250,11 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
     char name[GALLERY_NAME_MAX];
     const bool ready = gallery_is_ready();
     const bool tf = tf_card_is_mounted();
+    switch (cmd) {
+    case CMD_PREVIEW_BEGIN: reply(cmd, seq, preview_begin(p, len), NULL, 0); return;
+    case CMD_PREVIEW_DATA: reply(cmd, seq, preview_data(p, len), NULL, 0); return;
+    case CMD_PREVIEW_END: reply(cmd, seq, preview_end(p, len), NULL, 0); return;
+    }
     if (ready && tf_card_has_fault() && cmd != CMD_PING && cmd != CMD_INFO &&
         cmd != CMD_REMOTE && cmd != CMD_LOG && cmd != CMD_REBOOT && cmd != CMD_BOOT_STOCK && cmd != CMD_UPLOAD_SESSION) {
         reply(cmd, seq, -7, NULL, 0);
@@ -163,6 +275,8 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
     case CMD_INFO: {
         runtime_snapshot_t v;
         runtime_snapshot(&v);
+        const bool preview = preview_ready();
+        if (preview) v.ready = true;
         slideshow_snapshot_t slide;
         slideshow_snapshot(&slide);
         const esp_partition_t *run = esp_ota_get_running_partition();
@@ -172,7 +286,7 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
         int l = snprintf(txt, TXT_CAP,
             "{\"fw\":\"%s\",\"part\":\"%s\",\"battery\":%d,\"bat_present\":%s,\"tf\":%s,"
             "\"total_kb\":%llu,\"free_kb\":%llu,\"n\":%d,\"cur\":%d,\"name\":\"%s\",\"strip\":%s,\"ready\":%s,"
-            "\"upload_no_refresh\":true,\"uptime_ms\":%llu,\"reset_reason\":%d,"
+            "\"upload_no_refresh\":true,\"usb_preview_ready\":%s,\"uptime_ms\":%llu,\"reset_reason\":%d,"
             "\"state\":\"%s\",\"upload_session_supported\":true,\"upload_session_active\":%s,"
             "\"storage_cache_valid\":%s,\"storage_cache_age_ms\":%s,"
             "\"heap_free\":%u,\"heap_minimum\":%u,\"heap_largest\":%u,"
@@ -180,13 +294,15 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
             "\"slideshow_supported\":true,\"slideshow_enabled\":%s,"
             "\"slideshow_interval_min\":%lu,\"slideshow_state\":\"%s\","
             "\"tap_wake_supported\":true,\"tap_wake\":%s,"
+            "\"indexed_order_supported\":true,\"label_lookup_supported\":true,"
             "\"slideshow_selection_supported\":true,\"slideshow_selected_count\":%d,"
             "\"slideshow_selection_custom\":%s,\"slideshow_selection_fault\":%s}",
             HL_FW_VERSION, run ? run->label : "?", v.battery, v.bat_present ? "true" : "false", tf ? "true" : "false",
             (unsigned long long)v.total_kb, (unsigned long long)v.free_kb, v.n, v.cur, v.name,
             v.strip ? "true" : "false", ready ? "true" : "false",
+            preview ? "true" : "false",
             (unsigned long long)(esp_timer_get_time() / 1000), (int)esp_reset_reason(),
-            runtime_state_name(&v, tf_card_has_fault()), v.session ? "true" : "false",
+            runtime_state_name(&v, !preview && tf_card_has_fault()), v.session ? "true" : "false",
             v.cache_valid ? "true" : "false", age,
             (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
@@ -263,7 +379,7 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
         return;
     }
     case CMD_UP_END: {
-        if (!s_up) { reply(cmd, seq, -5, NULL, 0); return; }
+        if (!s_up || len) { reply(cmd, seq, -5, NULL, 0); return; }
         sd_lock();
         int flush_err = fflush(s_up);
         int sync_err = fsync(fileno(s_up));
@@ -277,7 +393,7 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
         if (st == 0 && s_up_kind == 0) gallery_rescan(false);
         runtime_invalidate_space();
         runtime_file_end();
-        reply(cmd, seq, st, NULL, 0);
+        commit_reply(cmd, seq, p, len, st);
         return;
     }
     case CMD_DELETE: case CMD_SHOW:
@@ -315,8 +431,19 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
         return;
     }
     case CMD_LABELS: {   /* "<card name>\t<display name>\n" for images that have a label */
+        if (len) {
+            /* Check one upload candidate without truncating a large LABELS reply.
+             * Consume input before reusing the packet for response text. */
+            if (len >= sizeof(name)) { reply(cmd, seq, -5, NULL, 0); return; }
+            memcpy(name, p, len);
+            name[len] = 0;
+            if (!safe_name(name) || strlen(name) != len || len < 5 || strcasecmp(name + len - 4, ".bin")) {
+                reply(cmd, seq, -5, NULL, 0); return;
+            }
+        }
         txt[0] = 0;
-        gallery_list(labels_cb, txt);
+        if (len) labels_cb(name, txt);
+        else gallery_list(labels_cb, txt);
         reply(cmd, seq, 0, txt, strlen(txt));
         return;
     }
@@ -342,6 +469,20 @@ static void dispatch(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
         esp_err_t err = gallery_selection_save(token, total, p + 10, len - 10);
         reply(cmd, seq, err == ESP_OK ? 0 : err == ESP_ERR_INVALID_STATE ? -9 :
               err == ESP_ERR_INVALID_ARG ? -5 : -7, NULL, 0);
+        return;
+    }
+    case CMD_SET_ORDER_INDEX: {
+        if (!tf) { reply(cmd, seq, -6, NULL, 0); return; }
+        if (len < 12) { reply(cmd, seq, -5, NULL, 0); return; }
+        uint64_t token = get32(p) | (uint64_t)get32(p + 4) << 32;
+        uint16_t total = p[8] | (uint16_t)p[9] << 8;
+        esp_err_t err = gallery_order_save(token, total, p + 10, len - 10);
+        if (err == ESP_OK) {
+            runtime_invalidate_space();
+            gallery_rescan(true);
+        }
+        commit_reply(cmd, seq, p, len, err == ESP_OK ? 0 : err == ESP_ERR_INVALID_STATE ? -9 :
+                     err == ESP_ERR_INVALID_ARG ? -5 : -7);
         return;
     }
     case CMD_SET_ORDER: {
@@ -394,12 +535,14 @@ static bool storage_command(uint8_t cmd)
 {
     return cmd == CMD_LIST || cmd == CMD_LABELS || cmd == CMD_UP_BEGIN ||
            cmd == CMD_UP_DATA || cmd == CMD_UP_END || cmd == CMD_SHOW ||
-           cmd == CMD_DELETE || cmd == CMD_SET_ORDER || cmd == CMD_SLIDESHOW ||
+           cmd == CMD_DELETE || cmd == CMD_SET_ORDER || cmd == CMD_SET_ORDER_INDEX || cmd == CMD_SLIDESHOW ||
            cmd == CMD_SLIDESHOW_SELECTION || cmd == CMD_SET_SLIDESHOW_SELECTION;
 }
 static void expire_upload(void)
 {
-    if (!runtime_expire(esp_timer_get_time() / 1000)) return;
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (s_preview.deadline_ms && now_ms >= s_preview.deadline_ms) (void)preview_close(false);
+    if (!runtime_expire(now_ms)) return;
     /* file_upload keeps display and maintenance out until cleanup completes. */
     sd_lock();
     if (s_up) { fclose(s_up); s_up = NULL; unlink(up_tmp()); }
@@ -410,19 +553,28 @@ static void expire_upload(void)
 static void handle_admitted(uint8_t cmd, uint8_t seq, const uint8_t *p, uint32_t len)
 {
     expire_upload();
+    if (s_commit.until_ms && cmd == s_commit.cmd && seq == s_commit.seq && len == s_commit.len &&
+        esp_timer_get_time() / 1000 < s_commit.until_ms &&
+        proto_crc32(0, p, len) == s_commit.payload_crc) {
+        s_commit.until_ms = esp_timer_get_time() / 1000 + UPLOAD_LEASE_MS;
+        reply(cmd, seq, s_commit.status, NULL, 0);
+        return;
+    }
+    s_commit.until_ms = 0;
     runtime_snapshot_t v;
     runtime_snapshot(&v);
     bool visual = cmd == CMD_SHOW || cmd == CMD_NAV || cmd == CMD_STRIP ||
-                  cmd == CMD_DELETE || cmd == CMD_SET_ORDER || cmd == CMD_SLIDESHOW ||
+                  cmd == CMD_DELETE || cmd == CMD_SET_ORDER || cmd == CMD_SET_ORDER_INDEX || cmd == CMD_SLIDESHOW ||
                   cmd == CMD_SET_SLIDESHOW_SELECTION;
     if ((visual && (v.session || v.file_upload || v.display || v.storage || runtime_remote_operation_pending())) ||
-        ((cmd == CMD_REBOOT || cmd == CMD_BOOT_STOCK) && v.file_upload)) {
+        ((cmd == CMD_REBOOT || cmd == CMD_BOOT_STOCK) && (v.file_upload || s_preview.deadline_ms))) {
         reply(cmd, seq, -9, NULL, 0); return;
     }
     bool storage = gallery_is_ready() && storage_command(cmd);
     if (storage && !runtime_storage_begin(false)) { reply(cmd, seq, -9, NULL, 0); return; }
     if (storage && ((cmd == CMD_UP_BEGIN && !s_up) || cmd == CMD_SHOW ||
-                    cmd == CMD_DELETE || cmd == CMD_SET_ORDER || cmd == CMD_SET_SLIDESHOW_SELECTION)) {
+                    cmd == CMD_DELETE || cmd == CMD_SET_ORDER || cmd == CMD_SET_ORDER_INDEX ||
+                    cmd == CMD_SET_SLIDESHOW_SELECTION)) {
         sd_lock(); (void)tf_card_check(); sd_unlock();
     }
     dispatch(cmd, seq, p, len);

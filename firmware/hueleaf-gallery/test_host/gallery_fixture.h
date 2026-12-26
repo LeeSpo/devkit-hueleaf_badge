@@ -48,7 +48,8 @@ static FILE *fake_open(const char *path, const char *mode) {
     if (strstr(path, "/.labels/")) return label_open(path);
 #endif
 #ifdef GALLERY_SELECTION_IO
-    if (strstr(path,"/slideshow.txt") || strstr(path,"/.slideshow.tmp")) return selection_open(path,mode);
+    if (strstr(path,"/slideshow.txt") || strstr(path,"/.slideshow.tmp") || strstr(path,"/.index.tmp"))
+        return selection_open(path,mode);
 #endif
     if (strstr(path, "/slideshow.txt")) {
         if (!selection_text) { errno=ENOENT; return NULL; }

@@ -11,6 +11,9 @@
 static int failure, locks, fat_calls, replaces, uninstalls, scans, probes;
 static int64_t now_us = 123456000;
 static bool ready, full_reply;
+static bool tf_mounted = true, staging;
+static int frame_refreshes, frame_aborts, view_invalidations;
+static size_t staged_size;
 static uint8_t output[9000];
 static size_t output_len, tx_calls;
 static size_t tx_capacity = 512; /* ESP-IDF rejects a write larger than its TX ring. */
@@ -77,14 +80,46 @@ esp_err_t remote_configure(const uint8_t *p, size_t n) { (void)p; return n ? ESP
 void remote_snapshot(char *out, size_t cap) { snprintf(out, cap, "{\"enabled\":false}"); }
 esp_err_t axp2101_gauge_status(bool *a,bool *b,int *c) { (void)a;(void)b;(void)c; return ESP_OK; }
 esp_err_t pcf8563_set_time(const pcf8563_time_t *t) { (void)t; return ESP_OK; }
-bool tf_card_is_mounted(void) { return true; }
+bool tf_card_is_mounted(void) { return tf_mounted; }
 esp_err_t tf_card_check(void) { probes++; return ESP_OK; }
 bool tf_card_has_fault(void) { return false; }
 esp_err_t gallery_selection_read(uint16_t start, uint64_t token, uint8_t *out, size_t cap, size_t *len)
 { assert(start==0 && token==0 && cap>=15); memset(out,0,15); out[0]=1; *len=15; return ESP_OK; }
 esp_err_t gallery_selection_save(uint64_t token, uint16_t total, const uint8_t *bits, size_t len)
 { assert(token==1 && total==3 && len==1 && bits[0]==5); return ESP_OK; }
+static int order_writes;
+esp_err_t gallery_order_save(uint64_t token, uint16_t total, const uint8_t *indices, size_t len)
+{
+    assert(token==1 && total==3 && len==6);
+    assert(!memcmp(indices, (uint8_t[]){2,0,0,0,1,0}, 6));
+    order_writes++;
+    return ESP_OK;
+}
 bool gallery_is_ready(void) { return ready; }
+bool gallery_invalidate_view(void) { assert(staging); view_invalidations++; return true; }
+esp_err_t screen_driver_frame_begin(void)
+{
+    assert(!staging && !tf_mounted);
+    staging = true;
+    staged_size = 0;
+    return ESP_OK;
+}
+esp_err_t screen_driver_frame_write(const uint8_t *data, size_t len)
+{
+    assert(staging && data && len <= SCREEN_FRAME_BYTES - staged_size);
+    staged_size += len;
+    return ESP_OK;
+}
+esp_err_t screen_driver_frame_end(bool refresh)
+{
+    assert(staging);
+    if (refresh) {
+        assert(staged_size == SCREEN_FRAME_BYTES);
+        frame_refreshes++;
+    } else frame_aborts++;
+    staging = false;
+    return ESP_OK;
+}
 bool gallery_upload_session_begin(void) { return runtime_session_begin(now_us / 1000); }
 bool gallery_upload_file_begin(void) { return runtime_file_begin(now_us / 1000); }
 void sd_lock(void) { locks++; }
@@ -94,7 +129,7 @@ void gallery_list(void (*cb)(const char *,void *),void *p) {
     if (full_reply) for (int i=0;i<300;i++) cb("01234567890123456789012345678901234567890123456789012345678.bin",p);
 }
 void gallery_label_path(char *p,size_t n,const char *s) { snprintf(p,n,"/labels/%s",s); }
-int gallery_rescan(bool redraw) { assert(!redraw); scans++; return 0; }
+int gallery_rescan(bool redraw) { assert(redraw == (order_writes != 0)); scans++; return 0; }
 esp_err_t gallery_show_name(const char *n) { (void)n; return ESP_OK; }
 void gallery_nav(int n) { (void)n; }
 void gallery_set_strip(bool b) { (void)b; }
@@ -132,7 +167,60 @@ static void complete(void) {
         assert(status(CMD_UP_DATA,p,n+4)==0);
     }
     assert(status(CMD_UP_END,NULL,0)==(failure ? -7 : 0));
+    int commits = replaces, rescans = scans;
+    assert(status(CMD_UP_END,NULL,0)==(failure ? -7 : 0));
+    assert(replaces==commits && scans==rescans);
 }
+
+static void test_preview(void)
+{
+    static uint8_t frame[SCREEN_FRAME_BYTES];
+    uint8_t crc[4], p[4096 + 4] = {0};
+    memset(frame, 0x65, sizeof(frame));
+    put32(crc, proto_crc32(0, frame, sizeof(frame)));
+    int old_probes = probes, old_replaces = replaces, old_scans = scans;
+    assert(status(CMD_PREVIEW_BEGIN, crc, sizeof(crc)) == -8);
+    ready = false;
+    tf_mounted = false;
+    proto_set_preview_ready(true);
+    assert(status(CMD_INFO, NULL, 0) == 0);
+    output[output_len - 4] = 0;
+    assert(strstr((char *)output + 16, "\"usb_preview_ready\":true"));
+    assert(strstr((char *)output + 16, "\"ready\":false"));
+    assert(strstr((char *)output + 16, "\"state\":\"idle\""));
+
+    assert(status(CMD_PREVIEW_BEGIN, crc, sizeof(crc)) == 0);
+    assert(status(CMD_REBOOT, NULL, 0) == -9);
+    p[4] = 0xf6;
+    assert(status(CMD_PREVIEW_DATA, p, 5) == -5 && staged_size == 0);
+    assert(status(CMD_PREVIEW_END, crc, sizeof(crc)) == -2 && frame_aborts == 1);
+    assert(!staging && frame_refreshes == 0 && view_invalidations == 0);
+
+    assert(status(CMD_PREVIEW_BEGIN, crc, sizeof(crc)) == 0);
+    now_us += PREVIEW_TIMEOUT_MS * 1000;
+    assert(status(CMD_INFO, NULL, 0) == 0 && !staging && frame_aborts == 2);
+    assert(status(CMD_PREVIEW_BEGIN, crc, sizeof(crc)) == 0);
+    for (size_t off = 0; off < sizeof(frame);) {
+        size_t n = sizeof(frame) - off;
+        if (n > sizeof(p) - 4) n = sizeof(p) - 4;
+        put32(p, off);
+        memcpy(p + 4, frame + off, n);
+        assert(status(CMD_PREVIEW_DATA, p, n + 4) == 0);
+        if (!off) assert(status(CMD_PREVIEW_DATA, p, n + 4) == 0 && staged_size == n);
+        off += n;
+    }
+    assert(frame_refreshes == 0 && view_invalidations == 0);
+    assert(status(CMD_PREVIEW_END, crc, sizeof(crc)) == 0);
+    assert(status(CMD_PREVIEW_END, crc, sizeof(crc)) == 0);
+    assert(!staging && frame_refreshes == 1 && view_invalidations == 1);
+    runtime_snapshot_t v;
+    runtime_snapshot(&v);
+    assert(!v.display && !v.session && !v.file_upload);
+    assert(probes == old_probes && replaces == old_replaces && scans == old_scans);
+    proto_set_preview_ready(false);
+    assert(status(CMD_PREVIEW_BEGIN, crc, sizeof(crc)) == -8);
+}
+
 int main(void) {
     uint8_t p[16]={0};
     assert(status(CMD_LIST,NULL,0)==-8);
@@ -141,6 +229,8 @@ int main(void) {
     assert(output_len > tx_capacity && tx_calls > 1);
     output[output_len-4]=0;
     assert(strstr((char *)output+16,"\"upload_no_refresh\":true"));
+    assert(strstr((char *)output+16,"\"indexed_order_supported\":true"));
+    assert(strstr((char *)output+16,"\"label_lookup_supported\":true"));
     assert(strstr((char *)output+16,"\"uptime_ms\":123456"));
     assert(strstr((char *)output+16,"\"reset_reason\":3"));
     assert(strstr((char *)output+16,"\"remote_sleep_managed\":false"));
@@ -149,6 +239,9 @@ int main(void) {
     assert(!memcmp(output+16,remote_status,sizeof(remote_status)-1));
     assert(status(CMD_BOOT_STOCK,NULL,0)==-3);
     ready=true;
+    assert(status(CMD_LABELS,(const uint8_t *)"photo.bin",9)==0);
+    assert(status(CMD_LABELS,(const uint8_t *)"../a.bin",8)==-5);
+    assert(status(CMD_LABELS,(const uint8_t *)"a.bin\0b.bin",11)==-5);
     uint8_t fw_upload[10] = {1};
     put32(fw_upload+1,0x1F0001);
     assert(status(CMD_UP_BEGIN,fw_upload,sizeof(fw_upload))==-5 && !s_up);
@@ -166,6 +259,8 @@ int main(void) {
      * restart: those stubs abort if ever reached. */
     for (int i=0; i<2; i++) { begin(); complete(); }
     assert(replaces==3 && scans==3);
+    now_us += (int64_t)UPLOAD_LEASE_MS * 1000;
+    assert(status(CMD_UP_END,NULL,0)==-5); /* stale ACK must not mask a missing BEGIN */
     for (failure=1; failure<=3; failure++) { begin(); complete(); assert(replaces==3 && scans==3); }
     failure=0;
     int oldlocks=locks, oldprobes=probes;
@@ -262,5 +357,22 @@ int main(void) {
     assert(output_len==0 && tx_calls==1);
     tx_capacity=512;
     assert(proto_start()==ESP_ERR_NO_MEM && uninstalls==1);
+    test_preview();
+    ready=true;
+    tf_mounted=true;
+    assert(status(CMD_UP_END,NULL,0)==-5);
+    uint8_t order[]={1,0,0,0,0,0,0,0,3,0,2,0,0,0,1,0};
+    assert(status(CMD_SET_ORDER_INDEX,order,10)==-5);
+    assert(runtime_session_begin(now_us/1000));
+    assert(status(CMD_SET_ORDER_INDEX,order,sizeof(order))==-9 && !order_writes);
+    assert(runtime_session_end());
+    int before=scans;
+    assert(status(CMD_SET_ORDER_INDEX,order,sizeof(order))==0);
+    assert(runtime_display_begin());
+    assert(status(CMD_SET_ORDER_INDEX,order,sizeof(order))==0);
+    order[10]=1;
+    assert(status(CMD_SET_ORDER_INDEX,order,sizeof(order))==-9);
+    runtime_display_end();
+    assert(order_writes==1 && scans==before+1);
     return 0;
 }

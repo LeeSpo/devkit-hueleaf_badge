@@ -24,7 +24,7 @@
 
 本项目为 **OSPTEK 彩叶 HueLeaf** 开发套件（ESP32-C5 主控，搭配 3.7 英寸 480×720 六色电子墨水屏）量身定制的离线电子相册固件。
 
-照片存放在 TF 卡中，支持电脑通过 USB 批量管理与传输。你可以直接使用机身实体按键翻页、轻拍外壳换图，也可以通过配套的 Android 手机 App 进行低功耗蓝牙（BLE）无线遥控，无需 Wi-Fi 或局域网。
+照片存放在 TF 卡中，支持电脑通过 USB 批量管理与传输。支持无卡显示的固件也可让电脑通过 USB 直接刷新一张图片。使用 TF 卡图库时，你可以用机身实体按键翻页、轻拍外壳换图，也可以通过配套的 Android 手机 App 进行低功耗蓝牙（BLE）无线遥控，无需 Wi-Fi 或局域网。
 
 <p align="center"><img src="docs/images/device_photo.jpg" alt="HueLeaf 实物" width="420"></p>
 
@@ -78,7 +78,7 @@ bash hueleaf.sh install ./hueleaf-firmware-<版本>.bin --port /dev/ttyACM0
 
 ## 📂 TF 卡目录结构（FAT32）
 
-相框需要配合 FAT32 格式的 MicroSD / TF 卡使用，目录规范如下：
+图库和轮播使用 FAT32 格式的 MicroSD / TF 卡，目录规范如下：
 
 ```text
 /img/*.bin           每张 172800 字节的六色点阵帧（由电脑工具转换生成）

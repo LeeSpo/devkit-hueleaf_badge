@@ -483,6 +483,45 @@ esp_err_t gallery_selection_save(uint64_t token, uint16_t total, const uint8_t *
     return good ? ESP_OK : ESP_FAIL;
 }
 
+/* Stream names directly to the temporary index. The complete text can be
+ * larger than the USB packet and the protocol worker's stack combined. */
+esp_err_t gallery_order_save(uint64_t token, uint16_t total, const uint8_t *indices, size_t len)
+{
+    if (!total || total > GALLERY_MAX || !len || len % 2 || len > total * 2u)
+        return ESP_ERR_INVALID_ARG;
+    uint8_t seen[GALLERY_SELECTION_BYTES] = {0};
+    for (size_t i = 0; i < len; i += 2) {
+        unsigned id = indices[i] | (indices[i + 1] << 8);
+        if (id >= total || (seen[id / 8] & (1u << (id % 8)))) return ESP_ERR_INVALID_ARG;
+        seen[id / 8] |= 1u << (id % 8);
+    }
+
+    sd_lock();
+    xSemaphoreTake(s_state, portMAX_DELAY);
+    if (total != s_n || token != selection_token()) {
+        state_unlock();
+        sd_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    const char *tmp = GALLERY_DIR "/.index.tmp";
+    FILE *f = fopen(tmp, "wb");
+    bool good = f != NULL;
+    if (f) {
+        for (size_t i = 0; good && i < len; i += 2) {
+            unsigned id = indices[i] | (indices[i + 1] << 8);
+            good = fprintf(f, "%s\n", s_names[id]) >= 0;
+        }
+        if (fflush(f) != 0) good = false;
+        if (fsync(fileno(f)) != 0) good = false;
+        if (fclose(f) != 0) good = false;
+        if (good) good = file_store_replace(tmp, GALLERY_INDEX);
+        if (!good) unlink(tmp);
+    }
+    state_unlock();
+    sd_unlock();
+    return good ? ESP_OK : ESP_FAIL;
+}
+
 /* Caller holds state lock. Scan the complete gallery order, wrapping once. */
 static int auto_target(int previous)
 {
@@ -693,12 +732,18 @@ static esp_err_t render_index(int i, int n, const char *name, bool *refreshed)
     return result;
 }
 
+bool gallery_invalidate_view(void)
+{
+    if (!persisted_view_invalidate()) return false;
+    s_view.magic = 0;
+    return true;
+}
+
 /* Black/white UI screens (picker, messages) go through here. */
 esp_err_t gallery_show_ui_frame(uint8_t *f)
 {
     if (!runtime_display_begin()) return ESP_ERR_INVALID_STATE;
-    if (!persisted_view_invalidate()) { runtime_display_end(); return ESP_FAIL; }
-    s_view.magic = 0;
+    if (!gallery_invalidate_view()) { runtime_display_end(); return ESP_FAIL; }
     esp_err_t init = screen_driver_init();
     if (init != ESP_OK) { runtime_display_end(); return init; }
     esp_err_t err = screen_driver_show_mono_bitmap(f, FRAME_UI_BYTES);
@@ -706,14 +751,17 @@ esp_err_t gallery_show_ui_frame(uint8_t *f)
     return err;
 }
 
-static esp_err_t show_bitmaps(const msg_bitmap_t *a, const msg_bitmap_t *b)
+static esp_err_t show_message(const msg_bitmap_t *title, const char *hint)
 {
     frame_fill(s_frame, SCREEN_COLOR_WHITE);
-    frame_bitmap_centered(s_frame, a, SCREEN_HEIGHT / 2 - 30, SCREEN_COLOR_BLACK);
-    if (b) frame_bitmap_centered(s_frame, b, SCREEN_HEIGHT / 2 + 50, SCREEN_COLOR_BLACK);
+    frame_bitmap_centered(s_frame, title, SCREEN_HEIGHT / 2 - 30, SCREEN_COLOR_BLACK);
+    if (hint) {
+        int x = (SCREEN_WIDTH - frame_text_width(hint, 3)) / 2;
+        frame_text(s_frame, x, SCREEN_HEIGHT / 2 + 40, hint, 3, SCREEN_COLOR_BLACK);
+    }
     return gallery_show_ui_frame(s_frame);
 }
-esp_err_t gallery_show_message_no_tf(void) { return show_bitmaps(&k_msg_no_tf, &k_msg_hint); }
+esp_err_t gallery_show_message_no_tf(void) { return show_message(&k_msg_no_tf, "SEND A PHOTO OVER USB"); }
 
 static esp_err_t render_startup_frame(bool retain_if_possible)
 {
@@ -730,7 +778,7 @@ static esp_err_t render_startup_frame(bool retain_if_possible)
     esp_err_t err;
     bool refreshed = false;
     if (n == 0) {
-        err = show_bitmaps(&k_msg_no_img, NULL);
+        err = show_message(&k_msg_no_img, NULL);
     } else if (retain_if_possible && display_frame_matches(name)) {
         s_view.magic = 0; /* The frame is assumed, not physically verified here. */
         ESP_LOGI(TAG, "startup: retain unchanged %s", name);
@@ -945,11 +993,11 @@ static void gallery_task(void *arg)
 {
     (void)arg;
     /* Main has rendered or intentionally retained the initial frame. */
-    bool first = false, empty_shown = s_n == 0;
+    bool empty_shown = s_n == 0;
     TickType_t wait = portMAX_DELAY;
     for (;;) {
-        if (!first) ulTaskNotifyTake(pdTRUE, wait);
-        if (!first && (wait = picker_step()) != portMAX_DELAY) continue;
+        ulTaskNotifyTake(pdTRUE, wait);
+        if ((wait = picker_step()) != portMAX_DELAY) continue;
         for (;;) {      /* drain: presses during a refresh coalesce */
             xSemaphoreTake(s_state, portMAX_DELAY);
             int n = s_n, target = s_cur;
@@ -961,7 +1009,7 @@ static void gallery_task(void *arg)
                 if (target < 0) target = s_pending > 0 ? -1 : 0;
                 target = ((target + s_pending) % n + n) % n;  /* wrap both ends */
             }
-            bool changed = n > 0 && (target != s_cur || first || empty_shown || s_force || s_pending);
+            bool changed = n > 0 && (target != s_cur || empty_shown || s_force || s_pending);
             s_pending = 0;
             s_force = false;
             char name[GALLERY_NAME_MAX] = "";
@@ -970,17 +1018,15 @@ static void gallery_task(void *arg)
             state_unlock();
             if (n == 0) {
                 if (!empty_shown) {
-                    if (show_bitmaps(&k_msg_no_img, NULL) == ESP_ERR_INVALID_STATE) {
+                    if (show_message(&k_msg_no_img, NULL) == ESP_ERR_INVALID_STATE) {
                         vTaskDelay(pdMS_TO_TICKS(20)); continue;
                     }
                     empty_shown = true;
                 }
-                first = false;
                 break;
             }
             empty_shown = false;
-            if (!changed && !first) break;
-            first = false;
+            if (!changed) break;
             bool refreshed;
             esp_err_t render_err = render_index(target, n, name, &refreshed);
             xSemaphoreTake(s_state, portMAX_DELAY);

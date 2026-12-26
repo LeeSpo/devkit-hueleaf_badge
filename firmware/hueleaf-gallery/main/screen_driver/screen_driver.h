@@ -33,6 +33,11 @@ esp_err_t screen_driver_init(void);
 bool screen_driver_initialized(void);
 /* Caller owns gallery SD lock; hands SPI2 to read_cb between panel writes. */
 esp_err_t screen_driver_show_card_stream(screen_frame_read_cb_t read_cb, void *context);
+/* Stage a six-color frame in controller RAM. One task owns the transaction
+ * from successful begin through end, including on error or cancellation. */
+esp_err_t screen_driver_frame_begin(void);
+esp_err_t screen_driver_frame_write(const uint8_t *data, size_t len);
+esp_err_t screen_driver_frame_end(bool refresh);
 esp_err_t screen_driver_fill(screen_color_t color);
 /* 推送与面板同格式的帧：列优先，每字节 2 个纵向像素（高半字节=偶 y） */
 esp_err_t screen_driver_show_stream(screen_frame_read_cb_t read_cb, void *context);
