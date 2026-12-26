@@ -28,20 +28,22 @@ static int mock_flush(FILE *f) { (void)f; assert(locked); return failure == 3 ? 
 static int mock_sync(int fd) { (void)fd; assert(locked); return failure == 4 ? -1 : 0; }
 static int mock_close(FILE *f) { (void)f; assert(locked); return failure == 5 ? -1 : 0; }
 static int mock_fileno(FILE *f) { (void)f; return 1; }
-static int mock_mkdir(const char *p, mode_t m) { (void)p; (void)m; return 0; }
 #define fopen mock_open
 #define fwrite mock_write
 #define fflush mock_flush
 #define fsync mock_sync
 #define fclose mock_close
 #define fileno mock_fileno
-#define mkdir mock_mkdir
 #include "../main/tf_card/tf_card.c"
 
 static void reset_state(void)
 { s_mounted = false; s_fault = false; s_card = NULL; s_file = NULL; s_file_locked = false; locked = mounts = mount_result = status_result = failure = formatted = 0; }
 int main(void)
 {
+    reset_state();
+    /* Mounting a readable card must not depend on creating any files. */
+    failure = 1;
+    assert(tf_card_mount() == ESP_OK && tf_card_is_mounted() && !tf_card_has_fault());
     reset_state();
     assert(tf_card_unmount() == ESP_ERR_INVALID_STATE);
     assert(tf_card_mount() == ESP_OK);

@@ -2,7 +2,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include "board.h"
 #include "driver/gpio.h"
@@ -79,9 +78,6 @@ esp_err_t tf_card_mount(void)
 
     board_spi_lock();
     esp_err_t err = esp_vfs_fat_sdspi_mount(TF_CARD_MOUNT_POINT, &host, &slot, &mount, &s_card);
-    if (err == ESP_OK) {
-        (void)mkdir(TF_CARD_NFC_DIR, 0777);
-    }
     board_spi_unlock();
 
     if (err != ESP_OK) {
@@ -97,7 +93,7 @@ esp_err_t tf_card_mount(void)
              TF_CARD_MOUNT_POINT,
              (int)spi2_sdi, (int)spi2_sdo, (int)spi2_sck, (int)spi2_tf_cs);
 
-    return tf_card_write_text(TF_CARD_NFC_LOG, "# NFC dump log\n\n", true);
+    return ESP_OK;
 }
 
 bool tf_card_is_mounted(void)

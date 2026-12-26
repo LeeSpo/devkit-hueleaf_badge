@@ -6,11 +6,6 @@
 #include <stddef.h>
 
 #define TF_CARD_MOUNT_POINT "/sdcard"
-#define TF_CARD_NFC_DIR     TF_CARD_MOUNT_POINT "/nfc"
-#define TF_CARD_NFC_LOG     TF_CARD_NFC_DIR "/nfc_log.txt"
-#define TF_CARD_NFC_LAST    TF_CARD_NFC_DIR "/nfc_last.txt"
-#define TF_CARD_NFC_DUMP    TF_CARD_NFC_DIR "/nfc_dump.txt"
-#define TF_CARD_NFC_BIN     TF_CARD_NFC_DIR "/nfc_dump.bin"
 
 /* A media or write fault is latched; restart before replacing or retrying a card.
  * Initial mount failures without a mounted card may be retried. */
