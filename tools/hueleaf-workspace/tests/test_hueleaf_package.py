@@ -189,6 +189,3 @@ def test_remote_install_reads_efuse_once_inside_the_installer(tmp_path, monkeypa
 def test_remote_preflight_forwards_flags_and_preflight_only(tmp_path, monkeypatch):
     calls = run_hardware(tmp_path, monkeypatch, "remote-v1", ["--force-backup"], command="preflight")
     assert "--force-backup" in calls[0] and "--preflight-only" in calls[0]
-
-
-

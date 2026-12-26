@@ -25,8 +25,8 @@ git switch dev
 
 ### `dev`
 - **内容：** v2 蓝牙遥控固件、Android App、USB 图库管理、名称选图、MonoFast、整批传图、深睡轮播及诊断工具。
-- **版本定位：** 当前处于 2.0.0 开发主线，仅构建 `remote-v1` 布局。
-- **测试状态：** 日常开发在 `dev` 推进，真机测试验收通过后打标签并合入 `main`。
+- **版本定位：** 当前开发版为 `2.1.0-dev`，仅构建 `remote-v1` 布局。
+- **测试状态：** 日常开发在 `dev` 推进，通过下述检查后合入 `main`，再打正式标签。
 
 ## 固定标签
 
@@ -35,6 +35,7 @@ git switch dev
 | `v1.1.0` | `875e20c` | GUI + 固件 1.1.0 配套历史版本 |
 | `archive/name-picker-1.2.0` | `0732a6d` | 名称选图历史快照（原 `feat/name-picker`，不含 MonoFast） |
 | `archive/mono-fast-1.3.4` | `a1969a1` | MonoFast 1.3.4 快照 |
+| `v2.0.0` | `1190e02` | v2 蓝牙遥控版首次正式发布 |
 | `v1.4.0` | `30c102d` | 1.4.0 连续传图稳定发布版 |
 | `archive/gallery-stock-1.5.0` | `45f6e8d` | v1.5.0 传统版最终源码基线；非正式 Release |
 
@@ -53,7 +54,10 @@ git switch dev
 - `feat/release-1.4.0`：已合并入 `dev` 并由 `v1.4.0` 标签固定；
 - `fix/preflash-*`：历史预刷修复测试分支，已分别由 `v1.1.0-fix1-rc1`、`v1.2.0-fix1-rc1`、`v1.3.4-fix1-rc1` 标签固定并删除分支。
 
-## 推荐刷法（摘要）
+## 开发与发布
 
-1. 记录 `origin/dev` 的提交 SHA，从该提交对应的 Actions 工件或本地构建取 `dist/install/`，两板都跑 `flash_install`（写入前自动预检备份）。
-2. 板 A：TF 根目录 `hueleaf.cfg` 写 `mono_fast=1`；板 B：写 `mono_fast=0`，两板均重启。设置会保存在 NVS，不能靠删除配置行恢复默认。
+1. 日常提交推到 `dev`。较大的独立改动可使用短期 `feat/*` 或 `fix/*` 分支，合入后删除。
+2. 在干净的检出目录使用 `tools/hueleaf-workspace/hueleaf-local.sh test` 和 `build`。确认 GitHub Actions 的 `host-tool`、`remote-firmware` 通过。涉及 Android 时也检查 Android 工作流。
+3. 在 `dev` 准备发布版本，更新 `main/version.h` 和发布说明。需要候选包时使用匹配的版本和标签，例如 `2.1.0-rc1` 与 `v2.1.0-rc1`。推送固件标签会触发发布，含连字符的标签会标为预发布。
+4. 用工作区启动器预检、备份并验证待发布提交，记录源码 SHA、构建产物、板卡标识和结果。两板分别设置 `mono_fast=1` 和 `mono_fast=0` 并重启，覆盖局刷与全刷、按键唤醒、USB 传图、BLE 遥控和 TF 升级。设置会保存在 NVS，删除配置行不会恢复默认。
+5. 验收通过后将已验证的正式版提交合入 `main`。确认对应构建和检查通过，再在该提交打正式标签（例如 `v2.1.0`）。标签去掉 `v` 后必须与固件版本完全一致。将 `main` 的变更同步回 `dev`，再开始下一开发版本。

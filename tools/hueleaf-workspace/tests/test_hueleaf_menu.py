@@ -268,6 +268,3 @@ def test_terminal_default_enters_menu_and_explicit_status_does_not(source, monke
     assert "请选择操作" in capsys.readouterr().out
     monkeypatch.setattr("builtins.input", lambda prompt="": pytest.fail("explicit command must not prompt"))
     assert workspace.main(["status"]) == 0
-
-
-

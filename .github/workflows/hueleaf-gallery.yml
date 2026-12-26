@@ -62,7 +62,7 @@ jobs:
           assert len(assets) == 2 and len(bins) == 1
           assert pathlib.Path('release-assets/hueleaf-installer.zip').is_file()
           version = Firmware.read(bins[0]).metadata['firmware_version']
-          assert os.environ['GITHUB_REF_NAME'].removeprefix('v').split('-')[0] == version.split('-')[0], 'Tag and firmware version differ'
+          assert os.environ['GITHUB_REF_NAME'].removeprefix('v') == version, 'Tag and firmware version differ'
           PY
           flags=()
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
