@@ -1,65 +1,24 @@
-import json
-import os
 import struct
-import sys
-import threading
-import time
-import urllib.error
-import urllib.request
 import zlib
-from http.server import ThreadingHTTPServer
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-import hueleaf_gui as G
 import gui_images
 import gui_jobs
 import gui_devices
 import hueleaf_push as P
-from test_modes_proto import FakeHueLeaf
+from fake_hueleaf import FakeHueLeaf
 
 
 @pytest.fixture
-def session(monkeypatch):
-    fake = FakeHueLeaf(["original.bin"], fw="1.5.0")
-    original_device = P.Device
-    monkeypatch.setattr(P, "Device", lambda port: original_device(fake, timeout=0.02))
-    monkeypatch.setattr(gui_devices, "_devs", {})
-    monkeypatch.setattr(gui_devices, "_operations", {})
-    monkeypatch.setattr(gui_jobs, "_jobs", {})
-    monkeypatch.setattr(gui_images, "_frames", {"frame": ("photo", b"\x55" * 172800)})
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
-    thread.start()
-
-    def call(path, body=None):
-        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}" + path,
-                                     json.dumps(body).encode() if body is not None else None,
-                                     {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=5) as response:
-            return json.load(response)
-
-    yield fake, call
-    srv.shutdown()
-    srv.server_close()
-    thread.join(timeout=5)
-    for d in gui_devices._devs.values():
-        d.close()
-
-
-def wait_job(call, jid):
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        job = call("/api/job?id=" + jid)
-        if job["state"] != "running":
-            return job
-        time.sleep(0.01)
-    pytest.fail("upload worker did not finish")
+def session(gui_http, connect_fake):
+    fake = connect_fake(FakeHueLeaf(["original.bin"], fw="1.5.0"))
+    gui_images._frames["frame"] = ("photo", b"\x55" * P.F.FRAME_BYTES)
+    return fake, gui_http
 
 
 def test_cardless_gui_and_cli_show_the_same_frame_without_storage(session, monkeypatch, capsys):
-    fake, call = session
+    fake, client = session
     expected = gui_images._frames["frame"][1]
     pending, displayed = bytearray(), []
 
@@ -80,8 +39,8 @@ def test_cardless_gui_and_cli_show_the_same_frame_without_storage(session, monke
         return fake._reply(cmd, seq, 0)
 
     monkeypatch.setattr(fake, "handle", handle)
-    jid = call("/api/send", {"id": "frame", "port": "FAKE", "preview": True})["job"]
-    job = wait_job(call, jid)
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE", "preview": True})["job"]
+    job = client.wait_job(jid)
     assert job["state"] == "ok" and job["preview"] is True and job["done"] == len(expected)
     assert not fake.session_active and set(fake.files) == {"original.bin"}
 
@@ -97,37 +56,37 @@ def test_cardless_gui_and_cli_show_the_same_frame_without_storage(session, monke
 
 
 def test_card_inserted_after_preview_choice_does_not_save_to_card(session):
-    fake, call = session
-    jid = call("/api/send", {"id": "frame", "port": "FAKE", "preview": True})["job"]
-    job = wait_job(call, jid)
+    fake, client = session
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE", "preview": True})["job"]
+    job = client.wait_job(jid)
     assert job["state"] == "error" and "退出无卡显示" in job["error"]
     assert fake.commands == [P.CMD["INFO"]]
 
 
 def test_three_uploads_then_finish_without_refresh_or_reboot(session):
-    fake, call = session
+    fake, client = session
     for name in ["one", "two", "three"]:
-        jid = call("/api/send", {"id": "frame", "name": name, "port": "FAKE"})["job"]
-        assert wait_job(call, jid)["state"] == "ok"
+        jid = client.call("/api/send", {"id": "frame", "name": name, "port": "FAKE"})["job"]
+        assert client.wait_job(jid)["state"] == "ok"
         assert fake.files[P.card_name(name)] == b"\x55" * 172800
         assert P.card_name(name) in fake.labels
     assert P.CMD["SHOW"] not in fake.commands
     assert P.CMD["REBOOT"] not in fake.commands
-    assert len(call("/api/list?port=FAKE")["items"]) == 4
+    assert len(client.call("/api/list?port=FAKE")["items"]) == 4
     assert fake.session_active
     cached = gui_devices._devs["FAKE"]
-    assert call("/api/session", {"port": "FAKE", "action": 2})["active"]
-    assert call("/api/session", {"port": "FAKE", "action": 0}) == {"active": False, "supported": True}
-    assert call("/api/session", {"port": "FAKE", "action": 0})["active"] is False
+    assert client.call("/api/session", {"port": "FAKE", "action": 2})["active"]
+    assert client.call("/api/session", {"port": "FAKE", "action": 0}) == {"active": False, "supported": True}
+    assert client.call("/api/session", {"port": "FAKE", "action": 0})["active"] is False
     assert not fake.session_active and gui_devices._devs["FAKE"] is cached and fake.closes == 0
     assert P.CMD["REBOOT"] not in fake.commands and P.CMD["SHOW"] not in fake.commands
 
 
 def test_auto_names_preserve_distinct_photos_and_overwrite_only_matching_labels(session):
-    fake, call = session
+    fake, client = session
     def send(name):
-        jid = call("/api/send", {"id": "frame", "port": "FAKE", "name": name})["job"]
-        job = wait_job(call, jid)
+        jid = client.call("/api/send", {"id": "frame", "port": "FAKE", "name": name})["job"]
+        job = client.wait_job(jid)
         assert job["state"] == "ok"
         return job["name"]
 
@@ -158,22 +117,20 @@ def test_cli_uses_resolved_name_for_show_and_validates_explicit_names(session, m
 
 
 def test_job_cache_keeps_running_and_latest_results(session, monkeypatch):
-    _, call = session
+    _, client = session
     monkeypatch.setattr(gui_jobs, "MAX_FINISHED_JOBS", 2)
     gui_jobs._jobs["slow"] = {"state": "running"}
     ids = []
     for n in range(3):
-        jid = call("/api/send", {"id": "frame", "port": "FAKE", "name": str(n)})["job"]
-        assert wait_job(call, jid)["state"] == "ok"
+        jid = client.call("/api/send", {"id": "frame", "port": "FAKE", "name": str(n)})["job"]
+        assert client.wait_job(jid)["state"] == "ok"
         ids.append(jid)
     assert set(gui_jobs._jobs) == {"slow", *ids[1:]}
-    with pytest.raises(urllib.error.HTTPError) as error:
-        call("/api/job?id=" + ids[0])
-    assert error.value.code == 404
+    assert client.json("/api/job?id=" + ids[0])[0] == 404
 
 
 def test_pending_upload_reserves_port_before_worker_starts(session, monkeypatch):
-    fake, call = session
+    fake, client = session
     from types import SimpleNamespace
     workers = []
 
@@ -185,28 +142,26 @@ def test_pending_upload_reserves_port_before_worker_starts(session, monkeypatch)
             workers.append(self.target)
 
     monkeypatch.setattr(gui_jobs, "threading", SimpleNamespace(Thread=DeferredThread))
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
     for path, body in [("/api/reboot", {"port": "FAKE"}),
                        ("/api/send", {"id": "frame", "port": "FAKE"}),
                        ("/api/strip", {"port": "FAKE", "on": False}),
                        ("/api/session", {"port": "FAKE", "action": 0}),
                        ("/api/show", {"name": "original.bin", "port": "FAKE"})]:
-        with pytest.raises(urllib.error.HTTPError) as error:
-            call(path, body)
-        assert error.value.code == 409
+        assert client.json(path, body)[0] == 409
     assert fake.commands == []
     workers.pop()()
-    assert wait_job(call, jid)["state"] == "ok"
-    assert call("/api/reboot", {"port": "FAKE"})["ok"] is True
+    assert client.wait_job(jid)["state"] == "ok"
+    assert client.call("/api/reboot", {"port": "FAKE"})["ok"] is True
 
 
 def test_strip_switch_uses_existing_command_and_device_state(session):
-    fake, call = session
+    fake, client = session
     original_files = dict(fake.files)
-    assert call("/api/info?port=FAKE")["strip"] is True
+    assert client.call("/api/info?port=FAKE")["strip"] is True
     for on in (False, True):
-        assert call("/api/strip", {"port": "FAKE", "on": on}) == {"ok": True}
-        assert call("/api/info?port=FAKE")["strip"] is on
+        assert client.call("/api/strip", {"port": "FAKE", "on": on}) == {"ok": True}
+        assert client.call("/api/info?port=FAKE")["strip"] is on
     assert fake.strip_values == [b"\x00", b"\x01"]
     assert set(fake.commands) == {P.CMD["INFO"], P.CMD["STRIP"]}
     assert fake.files == original_files and not gui_devices._operations
@@ -219,15 +174,13 @@ def test_strip_switch_uses_existing_command_and_device_state(session):
     [], True,
 ])
 def test_strip_rejects_invalid_arguments_without_device_access(session, body):
-    fake, call = session
-    with pytest.raises(urllib.error.HTTPError) as error:
-        call("/api/strip", body)
-    assert error.value.code == 400
+    fake, client = session
+    assert client.json("/api/strip", body)[0] == 400
     assert fake.commands == [] and not gui_devices._operations
 
 
 def test_strip_disconnect_releases_port_and_can_be_read_again(session, monkeypatch):
-    fake, call = session
+    fake, client = session
     original = fake.handle
 
     def unplug(cmd, seq, payload):
@@ -236,20 +189,18 @@ def test_strip_disconnect_releases_port_and_can_be_read_again(session, monkeypat
         return original(cmd, seq, payload)
 
     monkeypatch.setattr(fake, "handle", unplug)
-    with pytest.raises(urllib.error.HTTPError) as error:
-        call("/api/strip", {"port": "FAKE", "on": False})
-    assert error.value.code == 500
+    assert client.json("/api/strip", {"port": "FAKE", "on": False})[0] == 500
     assert "FAKE" not in gui_devices._devs and not gui_devices._operations
     monkeypatch.setattr(fake, "handle", original)
-    assert call("/api/info?port=FAKE")["strip"] is True
-    assert call("/api/strip", {"port": "FAKE", "on": False}) == {"ok": True}
+    assert client.call("/api/info?port=FAKE")["strip"] is True
+    assert client.call("/api/strip", {"port": "FAKE", "on": False}) == {"ok": True}
 
 
 def test_old_firmware_rejected_before_writing(session):
-    fake, call = session
+    fake, client = session
     fake.fw = "1.3.4"
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
-    job = wait_job(call, jid)
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    job = client.wait_job(jid)
     assert job["state"] == "error" and "升级" in job["error"]
     assert fake.commands == [P.CMD["INFO"]]
     assert "FAKE" in gui_devices._devs and fake.closes == 0
@@ -257,18 +208,16 @@ def test_old_firmware_rejected_before_writing(session):
 
 
 def test_valid_error_reply_keeps_connection_for_next_operation(session):
-    fake, call = session
-    call("/api/info?port=FAKE")
+    fake, client = session
+    client.call("/api/info?port=FAKE")
     cached = gui_devices._devs["FAKE"]
-    with pytest.raises(urllib.error.HTTPError) as error:
-        call("/api/show", {"port": "FAKE", "name": "missing.bin"})
-    assert error.value.code == 500
+    assert client.json("/api/show", {"port": "FAKE", "name": "missing.bin"})[0] == 500
     assert gui_devices._devs["FAKE"] is cached and fake.closes == 0
-    assert call("/api/info?port=FAKE")["ready"] is True
+    assert client.call("/api/info?port=FAKE")["ready"] is True
 
 
 def test_upload_during_startup_does_not_reopen_port(session, monkeypatch):
-    fake, call = session
+    fake, client = session
     original = fake.handle
 
     def starting(cmd, seq, payload):
@@ -278,20 +227,20 @@ def test_upload_during_startup_does_not_reopen_port(session, monkeypatch):
         return original(cmd, seq, payload)
 
     monkeypatch.setattr(fake, "handle", starting)
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
-    job = wait_job(call, jid)
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    job = client.wait_job(jid)
     assert job["state"] == "error" and "启动" in job["error"]
     assert "FAKE" in gui_devices._devs and fake.closes == 0
     cached = gui_devices._devs["FAKE"]
     monkeypatch.setattr(fake, "handle", original)
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
-    assert wait_job(call, jid)["state"] == "ok"
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    assert client.wait_job(jid)["state"] == "ok"
     assert gui_devices._devs["FAKE"] is cached and fake.closes == 0
     assert P.CMD["REBOOT"] not in fake.commands and P.CMD["SHOW"] not in fake.commands
 
 
 def test_lost_reboot_ack_is_not_retried(session, monkeypatch):
-    fake, call = session
+    fake, client = session
     original = fake.handle
 
     def lose_ack(cmd, seq, payload):
@@ -301,13 +250,13 @@ def test_lost_reboot_ack_is_not_retried(session, monkeypatch):
         return original(cmd, seq, payload)
 
     monkeypatch.setattr(fake, "handle", lose_ack)
-    assert call("/api/reboot", {"port": "FAKE"}) == {"ok": False, "uncertain": True}
+    assert client.call("/api/reboot", {"port": "FAKE"}) == {"ok": False, "uncertain": True}
     assert fake.commands.count(P.CMD["REBOOT"]) == 1
     assert "FAKE" not in gui_devices._devs and not gui_devices._operations
 
 
 def test_upload_disconnect_keeps_preview_and_releases_connection(session, monkeypatch):
-    fake, call = session
+    fake, client = session
     original = fake.handle
 
     def unplug(cmd, seq, payload):
@@ -316,20 +265,20 @@ def test_upload_disconnect_keeps_preview_and_releases_connection(session, monkey
         return original(cmd, seq, payload)
 
     monkeypatch.setattr(fake, "handle", unplug)
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
-    assert wait_job(call, jid)["state"] == "error"
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    assert client.wait_job(jid)["state"] == "error"
     assert "frame" in gui_images._frames and "FAKE" not in gui_devices._devs and not gui_devices._operations
     monkeypatch.setattr(fake, "handle", original)
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
-    assert wait_job(call, jid)["state"] == "ok"
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    assert client.wait_job(jid)["state"] == "ok"
     assert P.CMD["REBOOT"] not in fake.commands
 
 
 def test_port_removal_closes_cached_connection(session, monkeypatch):
-    fake, call = session
-    call("/api/info?port=FAKE")
+    fake, client = session
+    client.call("/api/info?port=FAKE")
     monkeypatch.setattr(P, "find_ports", lambda: [])
-    assert call("/api/ports")["ports"] == []
+    assert client.call("/api/ports")["ports"] == []
     assert "FAKE" not in gui_devices._devs and fake.closes == 1
 
 
@@ -358,28 +307,29 @@ def test_control_lines_are_idle_before_serial_open(monkeypatch):
 
 
 def test_expired_heartbeat_does_not_start_new_session(session):
-    fake, call = session
-    assert call("/api/session", {"port": "FAKE", "action": 2}) == {"active": False, "supported": True}
+    fake, client = session
+    assert client.call("/api/session", {"port": "FAKE", "action": 2}) == {"active": False, "supported": True}
     assert fake.commands == [P.CMD["INFO"]]
 
 
 def test_display_stays_blocked_until_finish(session):
-    fake, call = session
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
-    assert wait_job(call, jid)["state"] == "ok"
-    with pytest.raises(urllib.error.HTTPError):
-        call("/api/show", {"port": "FAKE", "name": "original.bin"})
-    assert fake.closes == 0 and fake.session_active
-    call("/api/session", {"port": "FAKE", "action": 0})
-    assert call("/api/show", {"port": "FAKE", "name": "original.bin"}) == {"ok": True}
+    fake, client = session
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    assert client.wait_job(jid)["state"] == "ok"
+    for path, body in [("/api/show", {"name": "original.bin"}), ("/api/strip", {"on": False})]:
+        status, reply = client.json(path, {"port": "FAKE", **body})
+        assert status == 409 and reply["device_status"] == -9
+    assert fake.closes == 0 and fake.session_active and fake.strip
+    client.call("/api/session", {"port": "FAKE", "action": 0})
+    assert client.call("/api/show", {"port": "FAKE", "name": "original.bin"}) == {"ok": True}
 
 
 def test_old_firmware_finishes_without_new_command(session):
-    fake, call = session
+    fake, client = session
     fake.fw = "1.4.0"
-    jid = call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
-    assert wait_job(call, jid)["state"] == "ok"
-    assert call("/api/session", {"port": "FAKE", "action": 0}) == {"active": False, "supported": False}
+    jid = client.call("/api/send", {"id": "frame", "port": "FAKE"})["job"]
+    assert client.wait_job(jid)["state"] == "ok"
+    assert client.call("/api/session", {"port": "FAKE", "action": 0}) == {"active": False, "supported": False}
     assert P.CMD["UPLOAD_SESSION"] not in fake.commands
     assert P.CMD["REBOOT"] not in fake.commands and P.CMD["SHOW"] not in fake.commands
 
@@ -389,7 +339,5 @@ def test_old_firmware_finishes_without_new_command(session):
     {"port": "FAKE", "action": "end"}, {"port": "", "action": 0}, [],
 ])
 def test_session_invalid_arguments_do_not_touch_device(session, body):
-    fake, call = session
-    with pytest.raises(urllib.error.HTTPError) as error:
-        call("/api/session", body)
-    assert error.value.code == 400 and not fake.commands
+    fake, client = session
+    assert client.json("/api/session", body)[0] == 400 and not fake.commands

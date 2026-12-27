@@ -1,10 +1,8 @@
 """Combined saves use current snapshots and never hide partial/uncertain writes."""
 import json
-import sys
-from pathlib import Path
 
 import pytest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import hueleaf_gui as G
 import gui_devices
 
@@ -114,28 +112,10 @@ def test_disconnect_never_returns_stale_prewrite_info_as_current():
 
 
 @pytest.fixture
-def plan_http(monkeypatch):
-    import threading
-    import urllib.request
-    import urllib.error
-    from http.server import ThreadingHTTPServer
+def plan_http(gui_http, monkeypatch):
     d = PlanDevice()
-    monkeypatch.setattr(gui_devices, 'device', lambda port: d)
-    monkeypatch.setattr(gui_devices, '_operations', {})
-    server = ThreadingHTTPServer(('127.0.0.1', 0), G.H)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-
-    def post(body):
-        request = urllib.request.Request(f'http://127.0.0.1:{server.server_port}/api/slideshow-plan',
-                                        json.dumps(body).encode(), {'Content-Type': 'application/json'})
-        try:
-            with urllib.request.urlopen(request) as response:
-                return response.status, json.load(response)
-        except urllib.error.HTTPError as e:
-            return e.code, json.load(e)
-    yield d, post
-    server.shutdown(); worker.join(); server.server_close()
+    monkeypatch.setattr(gui_devices, "device", lambda port: d)
+    return d, lambda body: gui_http.json("/api/slideshow-plan", body)
 
 
 def test_http_composition_and_validation(plan_http):

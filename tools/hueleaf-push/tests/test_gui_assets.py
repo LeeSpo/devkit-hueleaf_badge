@@ -1,16 +1,10 @@
 from html.parser import HTMLParser
-from http.server import ThreadingHTTPServer
 import json
 import re
-from pathlib import Path
-import sys
-import threading
-import urllib.error
-import urllib.request
+import urllib.parse
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hueleaf_gui as G
 import gui_devices
 
@@ -39,27 +33,11 @@ class PageAssets(HTMLParser):
 
 
 @pytest.fixture
-def assets(monkeypatch, tmp_path):
+def assets(gui_http, monkeypatch, tmp_path):
     # Asset paths must not depend on where a launcher was started.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(gui_devices, "device", lambda port: pytest.fail("static routes must not open USB"))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-
-    def fetch(path, method="GET"):
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{server.server_port}{path}", method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return response.status, response.headers, response.read()
-        except urllib.error.HTTPError as error:
-            return error.code, error.headers, error.read()
-
-    yield fetch
-    server.shutdown()
-    server.server_close()
-    worker.join(timeout=5)
+    return gui_http.fetch
 
 
 def test_page_loads_external_assets_from_any_working_directory(assets):

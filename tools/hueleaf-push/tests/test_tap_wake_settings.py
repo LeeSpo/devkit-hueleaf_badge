@@ -1,4 +1,3 @@
-from test_slideshow import slideshow  # shared HTTP/device fixture
 import hueleaf_push as P
 
 

@@ -1,15 +1,12 @@
 import datetime
 import json
-import os
 import struct
-import sys
 from types import SimpleNamespace
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import hueleaf_push as P
-from test_modes_proto import FakeHueLeaf
+from fake_hueleaf import FakeHueLeaf
 
 
 @pytest.fixture

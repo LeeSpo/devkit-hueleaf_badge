@@ -15,6 +15,10 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 OFFICIAL = os.path.join(ROOT, "..", "..", "examples", "3.7einkDvb", "firmware", "3.7einkDvb_factory_0x0.bin")
 BUILD_DIR = os.environ.get("HUELEAF_TEST_BUILD", os.path.join(ROOT, "build"))
 BUILT = os.path.join(BUILD_DIR, "hueleaf_gallery.bin")
+BUILT_TABLE = os.path.join(BUILD_DIR, "partition_table", "partition-table.bin")
+# A developer may run source tests before building. A requested build (CI
+# included) must instead fail if either of its two artifacts is missing.
+OPTIONAL_BUILD = "HUELEAF_TEST_BUILD" not in os.environ
 
 
 def make_image(seg_lens, hash_appended=True):
@@ -72,7 +76,7 @@ def test_official_stock_app():
     assert hp.factory_of(t) == (0x10000, 0x2F0000)
 
 
-@pytest.mark.skipif(not os.path.exists(BUILT), reason="firmware not built")
+@pytest.mark.skipif(OPTIONAL_BUILD and not os.path.isfile(BUILT), reason="firmware not built")
 def test_built_gallery_image():
     d = open(BUILT, "rb").read()
     assert hp.app_image_size(d) == len(d)
@@ -104,10 +108,10 @@ def test_ptable_parse_and_layout():
         hp.parse_ptable(bytes(bad))
 
 
-@pytest.mark.skipif(not os.path.exists(os.path.join(BUILD_DIR, "partition_table", "partition-table.bin")),
+@pytest.mark.skipif(OPTIONAL_BUILD and not os.path.isfile(BUILT_TABLE),
                     reason="not built")
 def test_built_ptable_matches_remote_layout():
-    d = open(os.path.join(BUILD_DIR, "partition_table", "partition-table.bin"), "rb").read()
+    d = open(BUILT_TABLE, "rb").read()
     assert remote_layout.matches(hp.parse_ptable(d))
 
 

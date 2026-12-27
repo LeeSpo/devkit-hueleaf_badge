@@ -68,7 +68,7 @@ web/
 
 前端使用原生 HTML/CSS/JavaScript，无需 Node.js、npm 或前端构建步骤即可启动。双击启动器和 `python3 hueleaf_gui.py` 的用法不变，分发工具时须保留同目录的 Python 模块和完整 `web/` 目录。静态文件相对 Python 脚本定位，不依赖启动目录。修改后刷新页面即可加载。
 
-服务仅公开 `hueleaf_gui.py` 中 `WEB_ASSETS` 明确列出的页面、样式和 JavaScript 模块。新增资源时同步维护白名单。API 保持在 `/api/*`。前端交互回归使用 Node.js 从 `web/app.js` 加载实际模块，可单独运行 `node --experimental-vm-modules tests/gui_conversion_state.js`。
+服务仅公开 `hueleaf_gui.py` 中 `WEB_ASSETS` 明确列出的页面、样式和 JavaScript 模块。新增资源时同步维护白名单。API 保持在 `/api/*`。前端交互回归使用 Node.js 从 `web/app.js` 加载实际模块，每个场景独立初始化页面，元素 ID 来自 `web/index.html`。运行 `node --experimental-vm-modules tests/gui_conversion_state.js` 可检查全部场景，也可以把脚本路径换成 `tests/browser/upload.test.js` 等单组测试。
 
 ## 命令行
 

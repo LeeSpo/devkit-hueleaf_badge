@@ -1,19 +1,11 @@
 import json
-import os
 import struct
-import sys
-import threading
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import hueleaf_gui as G
-import gui_devices
 import hueleaf_push as P
-from test_modes_proto import FakeHueLeaf
+from fake_hueleaf import FakeHueLeaf
 
 
 class SelectionDevice(FakeHueLeaf):
@@ -74,8 +66,6 @@ class SelectionDevice(FakeHueLeaf):
             self.commands.append(cmd)
             if self.write_error:
                 return self._reply(cmd, seq, self.write_error)
-            if self.session_active:
-                return self._reply(cmd, seq, -9)
             token, total = struct.unpack_from("<QH", payload)
             if token != self.token or total != len(self.inventory):
                 return self._reply(cmd, seq, -9)
@@ -90,33 +80,13 @@ class SelectionDevice(FakeHueLeaf):
 
 
 @pytest.fixture
-def selection_server(monkeypatch):
-    fake = SelectionDevice()
-    original = P.Device
-    monkeypatch.setattr(P, "Device", lambda port: original(fake, timeout=0.02))
-    monkeypatch.setattr(gui_devices, "_devs", {})
-    monkeypatch.setattr(gui_devices, "_operations", {})
-    server = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
+def selection_server(gui_http, connect_fake):
+    fake = connect_fake(SelectionDevice())
 
     def call(body=None, path="/api/slideshow-selection"):
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{server.server_port}{path}",
-            json.dumps(body).encode() if body is not None else None,
-            {"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return response.status, json.load(response)
-        except urllib.error.HTTPError as error:
-            return error.code, json.load(error)
+        return gui_http.json(path) if body is None else gui_http.json(path, body)
 
-    yield fake, call
-    server.shutdown()
-    server.server_close()
-    worker.join(timeout=5)
-    for d in gui_devices._devs.values():
-        d.close()
+    return fake, call
 
 
 def test_full_300_image_inventory_and_compact_atomic_save():

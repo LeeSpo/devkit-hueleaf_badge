@@ -1,12 +1,12 @@
-import json, os, struct, sys, threading, urllib.request, zlib, base64, io
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+import base64
+import io
 from PIL import Image, ImageDraw
 import pytest
 import hlformat as F
 import hueleaf_push as P
 import gui_images
-import gui_jobs
 import gui_devices
+from fake_hueleaf import FakeHueLeaf
 
 
 def gradient():
@@ -90,122 +90,6 @@ def test_orientation_and_fit():
     assert set(ids) == {0}
 
 
-class FakeHueLeaf:
-    """Serial-like object emulating the firmware protocol (proto.c)."""
-    def __init__(self, files=(), corrupt_first=False, fw="1.2.0"):
-        self.fw = fw
-        self.strip = True
-        self.session_active = False
-        self.strip_values = []
-        self.labels = {}
-        self.files = {n: b"\0" * F.FRAME_BYTES for n in files}
-        self.index = None
-        self.rx, self.tx = b"", b""
-        self.corrupt_first = corrupt_first
-        self.up = None
-        self.commands = []
-        self.closes = 0
-
-    @property
-    def in_waiting(self):
-        return len(self.tx)
-
-    def read(self, n):
-        out, self.tx = self.tx[:n], self.tx[n:]
-        return out
-
-    def close(self):
-        self.closes += 1
-
-    def order(self):
-        listed = [n for n in (self.index or []) if n in self.files]
-        return listed + sorted(n for n in self.files if n not in listed)
-
-    def write(self, data):
-        self.rx += data
-        while len(self.rx) >= 16:
-            ln = struct.unpack("<I", self.rx[8:12])[0]
-            if len(self.rx) < 16 + ln:
-                return
-            fr, self.rx = self.rx[:16 + ln], self.rx[16 + ln:]
-            cmd, seq = fr[4], fr[5]
-            assert zlib.crc32(fr[4:12 + ln]) == struct.unpack("<I", fr[12 + ln:])[0]
-            if self.corrupt_first:
-                self.corrupt_first = False
-                self._reply(cmd, seq, -2)
-                continue
-            self.handle(cmd, seq, fr[12:12 + ln])
-
-    def _reply(self, cmd, seq, st, data=b""):
-        self.tx += b"junk" + P.frame(cmd | 0x80, seq, struct.pack("<i", st) + data)
-
-    def handle(self, cmd, seq, p):
-        C = P.CMD
-        self.commands.append(cmd)
-        if cmd == C["INFO"]:
-            return self._reply(cmd, seq, 0, json.dumps({"fw": self.fw, "ready": True, "strip": self.strip,
-                               "upload_no_refresh": self.fw >= "1.4.0",
-                               "upload_session_supported": self.fw >= "1.5.0",
-                               "upload_session_active": self.session_active}).encode())
-        if cmd == C["STRIP"]:
-            self.strip_values.append(p)
-            self.strip = bool(p[0])
-            return self._reply(cmd, seq, 0)
-        if cmd == C["UPLOAD_SESSION"]:
-            if self.fw < "1.5.0":
-                return self._reply(cmd, seq, -3)
-            if p == b"\0":
-                if self.up is not None:
-                    return self._reply(cmd, seq, -9)
-                self.session_active = False
-            elif p == b"\1":
-                self.session_active = True
-            elif p == b"\2":
-                if not self.session_active:
-                    return self._reply(cmd, seq, -5)
-            else:
-                return self._reply(cmd, seq, -5)
-            return self._reply(cmd, seq, 0)
-        if self.session_active and cmd in (C["SHOW"], C["DELETE"], C["SET_ORDER"], C["STRIP"], C["NAV"]):
-            return self._reply(cmd, seq, -9)
-        if cmd == C["REBOOT"]:
-            return self._reply(cmd, seq, 0)
-        if cmd == C["LIST"]:
-            return self._reply(cmd, seq, 0, "".join(n + "\n" for n in self.order()).encode())
-        if cmd == C["DELETE"]:
-            n = p.decode()
-            self.labels.pop(n, None)
-            return self._reply(cmd, seq, 0 if self.files.pop(n, None) is not None else -4)
-        if cmd == C["LABELS"]:
-            if self.fw < "1.2.0":
-                return self._reply(cmd, seq, -3)
-            import hlpicker
-            out = "".join(f"{n}\t{hlpicker.parse_label(self.labels[n])[0]}\n" for n in self.order() if n in self.labels)
-            return self._reply(cmd, seq, 0, out.encode())
-        if cmd == C["SET_ORDER"]:
-            names = [l for l in p.decode().split("\n") if l]
-            self.index = names or None
-            return self._reply(cmd, seq, 0)
-        if cmd == C["UP_BEGIN"]:
-            kind, size, crc = struct.unpack("<BII", p[:9])
-            if kind == 2 and self.fw < "1.2.0":
-                return self._reply(cmd, seq, -5)
-            self.up = [p[9:].decode(), size, crc, bytearray(), kind]
-            return self._reply(cmd, seq, 0)
-        if cmd == C["UP_DATA"]:
-            self.up[3] += p[4:]
-            return self._reply(cmd, seq, 0)
-        if cmd == C["UP_END"]:
-            ok = zlib.crc32(self.up[3]) == self.up[2]
-            if ok:
-                (self.labels if self.up[4] == 2 else self.files)[self.up[0]] = bytes(self.up[3])
-            self.up = None
-            return self._reply(cmd, seq, 0 if ok else -2)
-        if cmd == C["SHOW"]:
-            return self._reply(cmd, seq, 0 if p.decode() in self.files else -4)
-        self._reply(cmd, seq, -3)
-
-
 def test_protocol_list_delete_order_upload():
     fake = FakeHueLeaf(["a.bin", "b.bin", "c.bin"], corrupt_first=True)
     d = P.Device(fake, timeout=0.5)
@@ -234,52 +118,32 @@ def test_protocol_list_delete_order_upload():
 
 
 @pytest.mark.parametrize("style", ["illustration", "fine"])
-def test_gui_server_convert_and_device_endpoints(monkeypatch, style):
-    import hueleaf_gui as G
-    from http.server import ThreadingHTTPServer
-    fake = FakeHueLeaf(["a.bin", "b.bin"], fw="1.4.0")
-    monkeypatch.setattr(gui_devices, "device", lambda port: P.Device(fake, timeout=0.5))
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
-
-    def call(path, body=None):
-        req = urllib.request.Request(base + path, json.dumps(body).encode() if body is not None else None,
-                                     {"Content-Type": "application/json"})
-        return json.loads(urllib.request.urlopen(req).read())
-    try:
-        assert b"HueLeaf" in urllib.request.urlopen(base + "/").read()
-        b = io.BytesIO(); gradient().save(b, "PNG")
-        r = call("/api/convert", {"image": "data:image/png;base64," + base64.b64encode(b.getvalue()).decode(),
-                                  "filename": "海边 My Photo.png", "mode": style, "fit": "pad",
-                                  "orientation": "landscape"})
-        assert r["name"] == "海边 My Photo" and r["coverage"] < 0.75 and r["preview"].startswith("data:image/png")
-        assert r["fitted"].startswith("data:image/png")  # default response for older clients
-        CARD = P.card_name("海边 My Photo")
-        job = call("/api/send", {"id": r["id"], "port": "FAKE"})["job"]
-        import time
-        for _ in range(100):
-            j = call("/api/job?id=" + job)
-            if j["state"] != "running":
-                break
-            time.sleep(0.05)
-        assert j["state"] == "ok", j
-        assert P.CMD["SHOW"] not in fake.commands and P.CMD["REBOOT"] not in fake.commands
-        preview = Image.open(io.BytesIO(base64.b64decode(r["preview"].split(",", 1)[1])))
-        assert preview.tobytes() == F.render_frame(fake.files[CARD]).tobytes()
-        CARD = P.card_name("海边 My Photo")
-        assert CARD.startswith("My_Photo-") and CARD.endswith(".bin")
-        lst = call("/api/list?port=FAKE")
-        assert lst["connected"] and [i["id"] for i in lst["items"]] == [CARD, "a.bin", "b.bin"]
-        assert [i["label"] for i in lst["items"]] == ["海边 My Photo", "a", "b"]
-        assert call("/api/list?port=") == {"connected": False, "items": []}
-        call("/api/order", {"port": "FAKE", "names": ["b.bin", "a.bin"]})
-        call("/api/delete", {"port": "FAKE", "name": "a.bin"})
-        assert [i["id"] for i in call("/api/list?port=FAKE")["items"]] == ["b.bin", CARD]
-        fake.files.clear()
-        assert call("/api/list?port=FAKE") == {"connected": True, "items": []}
-    finally:
-        srv.shutdown()
+def test_gui_server_convert_and_device_endpoints(gui_http, connect_fake, style):
+    fake = connect_fake(FakeHueLeaf(["a.bin", "b.bin"], fw="1.4.0"))
+    assert b"HueLeaf" in gui_http.fetch("/")[2]
+    b = io.BytesIO(); gradient().save(b, "PNG")
+    r = gui_http.call("/api/convert", {"image": "data:image/png;base64," + base64.b64encode(b.getvalue()).decode(),
+                              "filename": "海边 My Photo.png", "mode": style, "fit": "pad",
+                              "orientation": "landscape"})
+    assert r["name"] == "海边 My Photo" and r["coverage"] < 0.75 and r["preview"].startswith("data:image/png")
+    assert r["fitted"].startswith("data:image/png")  # default response for older clients
+    CARD = P.card_name("海边 My Photo")
+    job = gui_http.call("/api/send", {"id": r["id"], "port": "FAKE"})["job"]
+    j = gui_http.wait_job(job)
+    assert j["state"] == "ok", j
+    assert P.CMD["SHOW"] not in fake.commands and P.CMD["REBOOT"] not in fake.commands
+    preview = Image.open(io.BytesIO(base64.b64decode(r["preview"].split(",", 1)[1])))
+    assert preview.tobytes() == F.render_frame(fake.files[CARD]).tobytes()
+    assert CARD.startswith("My_Photo-") and CARD.endswith(".bin")
+    lst = gui_http.call("/api/list?port=FAKE")
+    assert lst["connected"] and [i["id"] for i in lst["items"]] == [CARD, "a.bin", "b.bin"]
+    assert [i["label"] for i in lst["items"]] == ["海边 My Photo", "a", "b"]
+    assert gui_http.call("/api/list?port=") == {"connected": False, "items": []}
+    gui_http.call("/api/order", {"port": "FAKE", "names": ["b.bin", "a.bin"]})
+    gui_http.call("/api/delete", {"port": "FAKE", "name": "a.bin"})
+    assert [i["id"] for i in gui_http.call("/api/list?port=FAKE")["items"]] == ["b.bin", CARD]
+    fake.files.clear()
+    assert gui_http.call("/api/list?port=FAKE") == {"connected": True, "items": []}
 
 
 @pytest.mark.parametrize("placement", [None, dict(rotate=0, scale=8, ox=0, oy=0)])
@@ -298,20 +162,16 @@ def test_gui_previews_do_one_fit_and_one_encode(monkeypatch, placement):
     assert fit_fn.call_count == encode.call_count == 1
 
 
-def test_send_failure_is_plain_chinese(monkeypatch, capsys):
+def test_send_failure_is_plain_chinese(gui_http, monkeypatch, capsys):
     import hueleaf_gui as G, serial
     def boom(port):
         raise serial.SerialException("[Errno 13] could not open port /dev/ttyS0: Permission denied")
     monkeypatch.setattr(gui_devices, "device", boom)
     fid = G.convert("data:," + base64.b64encode(_png()).decode(), "x.png", "photo", "crop", "portrait")["id"]
     job = G.start_send(fid, "", "/dev/ttyS0", True)
-    import time
-    for _ in range(100):
-        if gui_jobs._jobs[job]["state"] != "running":
-            break
-        time.sleep(0.02)
-    assert gui_jobs._jobs[job]["state"] == "error"
-    assert gui_jobs._jobs[job]["error"] == "连不上设备：没插好或没权限（也可能被其他程序占用）"
+    result = gui_http.wait_job(job)
+    assert result["state"] == "error"
+    assert result["error"] == "连不上设备：没插好或没权限（也可能被其他程序占用）"
     assert "Traceback" in capsys.readouterr().err       # details in terminal only
 
 

@@ -13,6 +13,7 @@ def test_proto_whole_source(tmp_path):
         "-I", str(root / "main"),
         f'-DPROTO_SOURCE="{root / "main/proto.c"}"',
         str(root / "test_host/proto_test.c"), str(root / "main/runtime_state.c"),
+        str(root / "main/proto_device.c"), str(root / "main/proto_preview.c"),
         str(root / "main/slideshow_policy.c"), "-o", str(exe),
     ], check=True)
     subprocess.run([str(exe)], check=True, env={**os.environ, "UBSAN_OPTIONS": "halt_on_error=1"})

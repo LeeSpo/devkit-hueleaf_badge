@@ -7,6 +7,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "platform.h"
+#include "remote.h"
+#include "logbuf.h"
 
 static int failure, locks, fat_calls, replaces, uninstalls, scans, probes;
 static int64_t now_us = 123456000;
@@ -34,10 +36,8 @@ static int mock_mkdir(const char *p, mode_t m) { (void)p; (void)m; return 0; }
 #define unlink mock_unlink
 #define mkdir mock_mkdir
 #include PROTO_SOURCE
-#include "../main/proto_device.c"
 #include "../main/proto_gallery.c"
 #include "../main/proto_upload.c"
-#include "../main/proto_preview.c"
 #undef fopen
 #undef fflush
 #undef fsync
@@ -209,7 +209,10 @@ static void test_preview(void)
     assert(!staging && frame_refreshes == 0 && view_invalidations == 0);
 
     assert(status(CMD_PREVIEW_BEGIN, crc, sizeof(crc)) == 0);
-    now_us += PREVIEW_TIMEOUT_MS * 1000;
+    /* The USB preview lease is 15 seconds. Check both sides of the boundary. */
+    now_us += 14999 * 1000;
+    assert(status(CMD_INFO, NULL, 0) == 0 && staging && frame_aborts == 1);
+    now_us += 1000;
     assert(status(CMD_INFO, NULL, 0) == 0 && !staging && frame_aborts == 2);
     assert(status(CMD_PREVIEW_BEGIN, crc, sizeof(crc)) == 0);
     for (size_t off = 0; off < sizeof(frame);) {

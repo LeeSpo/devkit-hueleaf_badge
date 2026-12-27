@@ -9,12 +9,23 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include "../main/file_store.c"
-static char root[]="/tmp/hl-selection-XXXXXX", selection_path[256], temp_path[256];
+#include "gallery.h"
+static char root[] = "/tmp/hl-selection-XXXXXX";
+static char selection_path[256], index_path[256], selection_tmp[256], index_tmp[256];
 static int io_failure;
-static char *map_selection(const char *p)
-{ return strstr(p,".tmp") ? temp_path : selection_path; }
-static FILE *selection_open(const char *p,const char *m) { return fopen(map_selection(p),m); }
-static int selection_unlink(const char *p) { return unlink(map_selection(p)); }
+
+static const char *sandbox_path(const char *path)
+{
+    if (!strcmp(path, GALLERY_SELECTION_PATH)) return selection_path;
+    if (!strcmp(path, GALLERY_INDEX)) return index_path;
+    if (!strcmp(path, GALLERY_DIR "/.slideshow.tmp")) return selection_tmp;
+    if (!strcmp(path, GALLERY_DIR "/.index.tmp")) return index_tmp;
+    fprintf(stderr, "Unexpected card path: %s\n", path);
+    abort();
+}
+
+static FILE *selection_open(const char *p, const char *m) { return fopen(sandbox_path(p), m); }
+static int selection_unlink(const char *p) { return unlink(sandbox_path(p)); }
 static int selection_sync(int fd) { return io_failure==1 ? -1 : fsync(fd); }
 static int selection_flush(FILE *f) { int r=fflush(f); return io_failure==2 ? EOF : r; }
 static int selection_puts(const char *s,FILE *f) { return io_failure==3 ? EOF : fputs(s,f); }
@@ -22,9 +33,11 @@ static int selection_close(FILE *f) { int r=fclose(f); return io_failure==4 ? EO
 static int selection_fprintf(FILE *f,const char *fmt,const char *s)
 { return io_failure==3 ? -1 : fprintf(f,fmt,s); }
 static bool selection_replace(const char *from,const char *to)
-{ (void)from;(void)to; return io_failure==5 ? false : file_store_replace(temp_path,selection_path); }
+{
+    return io_failure != 5 && file_store_replace(sandbox_path(from), sandbox_path(to));
+}
 static bool selection_recover(const char *path)
-{ (void)path; return file_store_recover(selection_path); }
+{ return file_store_recover(sandbox_path(path)); }
 /* Reuse device stubs but include the production gallery with real selection I/O. */
 #define fsync selection_sync
 #define fflush selection_flush
@@ -58,7 +71,9 @@ int main(void)
 {
     assert(mkdtemp(root));
     snprintf(selection_path,sizeof(selection_path),"%s/slideshow.txt",root);
-    snprintf(temp_path,sizeof(temp_path),"%s/.slideshow.tmp",root);
+    snprintf(index_path, sizeof(index_path), "%s/index.txt", root);
+    snprintf(selection_tmp, sizeof(selection_tmp), "%s/.slideshow.tmp", root);
+    snprintf(index_tmp, sizeof(index_tmp), "%s/.index.tmp", root);
     assert(gallery_prepare()==ESP_OK);
     gallery.count=4;gallery.current=0;
     for(int i=0;i<4;i++)snprintf(gallery.names[i],GALLERY_NAME_MAX,"%c.bin",'a'+i);
@@ -135,7 +150,9 @@ int main(void)
         assert(off==used);start+=count;pages++;
     } while(start<gallery.count);
     assert(pages==5);
-    /* Exercise real text output using the same sandbox paths as selection. */
+    /* Sorting must neither replace nor damage the slideshow list. */
+    FILE *prior = fopen(index_path, "wb");
+    assert(prior && fputs("previous.bin\n", prior) >= 0 && fclose(prior) == 0);
     uint8_t order[2*GALLERY_MAX];
     for (int i=0;i<GALLERY_MAX;i++) {
         int id=GALLERY_MAX-i-1;
@@ -150,10 +167,16 @@ int main(void)
     for (io_failure=1;io_failure<=5;io_failure++) {
         assert(gallery_order_save(v,gallery.count,order,sizeof(order))==ESP_FAIL);
         check_file("HLSEL1\n");
+        FILE *unchanged = fopen(index_path, "rb");
+        char line[32];
+        assert(unchanged && fgets(line, sizeof(line), unchanged));
+        assert(!strcmp(line, "previous.bin\n") && fgetc(unchanged) == EOF);
+        assert(fclose(unchanged) == 0 && access(index_tmp, F_OK) != 0);
     }
     io_failure=0;
     assert(gallery_order_save(v,gallery.count,order,sizeof(order))==ESP_OK);
-    FILE *index_file=fopen(selection_path,"rb"); assert(index_file);
+    check_file("HLSEL1\n");
+    FILE *index_file=fopen(index_path,"rb"); assert(index_file);
     for (int i=gallery.count-1;i>=0;i--) {
         char line[GALLERY_NAME_MAX+1];
         assert(fgets(line,sizeof(line),index_file));
@@ -170,6 +193,7 @@ int main(void)
     assert(gallery_selection_read(0,0,page,sizeof(page),&used)==ESP_OK);
     assert(gallery_selection_save(token(page),0,bits,0)==ESP_OK);
     check_file("HLSEL1\n");
+    assert(!unlink(index_path));
     assert(!unlink(selection_path));assert(!rmdir(root));
     puts("OK gallery selection: real atomic persistence, faults, stale snapshots, 300 images");
     return 0;

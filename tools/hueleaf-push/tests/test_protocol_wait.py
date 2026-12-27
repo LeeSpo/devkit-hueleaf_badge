@@ -1,11 +1,7 @@
-import os
-import sys
-
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import hueleaf_push as P
-from test_modes_proto import FakeHueLeaf
+from fake_hueleaf import FakeHueLeaf
 
 
 @pytest.mark.parametrize("command", ["UP_END", "SET_ORDER_INDEX"])

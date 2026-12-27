@@ -1,85 +1,10 @@
-import json
-import os
 import struct
-import sys
-import threading
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-import hueleaf_gui as G
 import gui_devices
 import hueleaf_push as P
-from test_modes_proto import FakeHueLeaf
-
-
-class SlideshowDevice(FakeHueLeaf):
-    def __init__(self):
-        super().__init__(["photo.bin"], fw="1.5.0")
-        self.supported = True
-        self.tap_supported, self.tap_wake = True, False
-        self.payloads = []
-        self.enabled, self.minutes, self.write_error = False, 60, 0
-        self.ignore_write = False
-
-    def handle(self, cmd, seq, payload):
-        if cmd == P.CMD["INFO"]:
-            self.commands.append(cmd)
-            return self._reply(cmd, seq, 0, json.dumps({
-                "fw": self.fw, "ready": True, "upload_no_refresh": True,
-                "upload_session_supported": True, "upload_session_active": self.session_active,
-                "slideshow_supported": self.supported, "slideshow_enabled": self.enabled,
-                "slideshow_interval_min": self.minutes, "slideshow_state": "usb_paused",
-                "tap_wake_supported": self.tap_supported, "tap_wake": self.tap_wake,
-            }).encode())
-        if cmd == P.CMD["SLIDESHOW"]:
-            self.commands.append(cmd)
-            if self.session_active:
-                return self._reply(cmd, seq, -9)
-            if self.write_error:
-                return self._reply(cmd, seq, self.write_error)
-            self.payloads.append(payload)
-            if self.ignore_write:
-                return self._reply(cmd, seq, 0)
-            self.enabled, self.minutes = struct.unpack("<BI", payload[:5])
-            if len(payload) == 6:
-                assert self.tap_supported
-                self.tap_wake = bool(payload[5])
-            self.enabled = bool(self.enabled)
-            return self._reply(cmd, seq, 0)
-        return super().handle(cmd, seq, payload)
-
-
-@pytest.fixture
-def slideshow(monkeypatch):
-    fake = SlideshowDevice()
-    original = P.Device
-    monkeypatch.setattr(P, "Device", lambda port: original(fake, timeout=0.02))
-    monkeypatch.setattr(gui_devices, "_devs", {})
-    monkeypatch.setattr(gui_devices, "_operations", {})
-    server = ThreadingHTTPServer(("127.0.0.1", 0), G.H)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-
-    def call(body):
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{server.server_port}/api/slideshow",
-            json.dumps(body).encode(), {"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return response.status, json.load(response)
-        except urllib.error.HTTPError as error:
-            return error.code, json.load(error)
-
-    yield fake, call
-    server.shutdown()
-    server.server_close()
-    worker.join(timeout=5)
-    for device in gui_devices._devs.values():
-        device.close()
+from fake_hueleaf import SlideshowDevice
 
 
 def test_slideshow_persists_without_refresh_or_reboot(slideshow):

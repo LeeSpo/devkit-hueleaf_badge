@@ -1,18 +1,7 @@
-import json
-from http.server import ThreadingHTTPServer
-from pathlib import Path
-import sys
-import threading
-import urllib.error
-import urllib.request
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hlble
-import hueleaf_gui as gui
 import gui_devices
-import hueleaf_push as push
 
 
 class Device:
@@ -28,25 +17,14 @@ class Device:
 
 
 @pytest.fixture
-def endpoint(monkeypatch):
+def endpoint(gui_http, monkeypatch):
     device = Device()
     monkeypatch.setattr(gui_devices, "device", lambda port: device)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), gui.H)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    origin = f"http://127.0.0.1:{server.server_port}"
+
     def post(data, *, request_origin=None):
-        req = urllib.request.Request(origin + "/api/remote-pin", data=json.dumps(data).encode(),
-                                     headers={"Content-Type": "application/json", "Origin": request_origin or origin}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=5) as response:
-                return response.status, json.load(response)
-        except urllib.error.HTTPError as error:
-            return error.code, json.load(error)
-    yield device, post
-    server.shutdown()
-    server.server_close()
-    thread.join(timeout=5)
+        return gui_http.json("/api/remote-pin", data, headers={"Origin": request_origin or gui_http.origin})
+
+    return device, post
 
 
 def test_pin_vector_and_validation():

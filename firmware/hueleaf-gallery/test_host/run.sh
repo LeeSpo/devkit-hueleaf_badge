@@ -1,78 +1,72 @@
 #!/bin/sh
-# Host check: MonoFast stream (bit-3 stash) == FrameFilm encoder with m_mono_prev[].
-set -e
+# Compile and run as separate commands so set -e propagates both failures.
+set -eu
 cd "$(dirname "$0")"
+out=$(mktemp -d "${TMPDIR:-/tmp}/hueleaf-host.XXXXXX")
+trap 'rm -f "$out"/*_test; rmdir "$out"' EXIT
+trap 'exit 1' HUP INT TERM
+
+run_test() {
+    name=$1
+    shift
+    "${CC:-cc}" -O1 -Wall "$@" -o "$out/$name"
+    "$out/$name"
+}
+
 M=../main/screen_driver
-cc -O1 -Istub -I$M mono_fast_test.c $M/mono_fast.c -o /tmp/mono_fast_test
-/tmp/mono_fast_test
-cc -O1 -Wall -I../main hl_cfg_test.c ../main/hl_cfg.c -o /tmp/hl_cfg_test
-/tmp/hl_cfg_test
-cc -O1 -Wall -I../main slideshow_policy_test.c ../main/slideshow_policy.c -o /tmp/slideshow_policy_test
-/tmp/slideshow_policy_test
-cc -O1 -Wall -Islideshow_stubs -Iproto_stubs -I../main slideshow_test.c ../main/slideshow_policy.c ../main/hl_cfg.c ../main/runtime_state.c -o /tmp/slideshow_test
-/tmp/slideshow_test
-cc -O1 -Wall -Itap_wake_stubs -Islideshow_stubs -Iproto_stubs -Irtc_stubs -I../main \
-    tap_wake_test.c ../main/imu/tap_guard.c ../main/runtime_state.c -o /tmp/tap_wake_test
-/tmp/tap_wake_test
-cc -O1 -Wall -I../main fw_retire_test.c ../main/fw_retire.c -o /tmp/fw_retire_test && /tmp/fw_retire_test
-cc -O1 -Wall -I../main/imu tap_guard_test.c ../main/imu/tap_guard.c -o /tmp/tap_guard_test && /tmp/tap_guard_test
-cc -O1 -Wall -Igallery_stubs -I../main runtime_state_test.c ../main/runtime_state.c -o /tmp/runtime_state_test
-/tmp/runtime_state_test
-cc -O1 -Wall -Iproto_stubs -I../main -DSTATUS_CACHE_SOURCE='"../main/status_cache.c"' \
-    status_cache_test.c ../main/runtime_state.c -o /tmp/status_cache_test
-/tmp/status_cache_test
-cc -O1 -Wall -Iproto_stubs -I../main -DPROTO_SOURCE='"../main/proto.c"' \
-    proto_test.c ../main/runtime_state.c ../main/slideshow_policy.c -o /tmp/proto_test
-/tmp/proto_test
-cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    -DGALLERY_SOURCE='"../main/gallery.c"' gallery_test.c ../main/runtime_state.c -o /tmp/gallery_test
-/tmp/gallery_test
-cc -O1 -Wall -Wextra -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    gallery_catalog_test.c ../main/runtime_state.c -o /tmp/gallery_catalog_test
-/tmp/gallery_catalog_test
-cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    gallery_refresh_test.c ../main/runtime_state.c -o /tmp/gallery_refresh_test
-/tmp/gallery_refresh_test
-cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    gallery_startup_test.c ../main/runtime_state.c -o /tmp/gallery_startup_test
-/tmp/gallery_startup_test
-cc -O1 -Wall -Wextra -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    gallery_mono_image_test.c ../main/runtime_state.c ../main/frame.c -o /tmp/gallery_mono_image_test
-/tmp/gallery_mono_image_test
-cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    gallery_selection_test.c ../main/runtime_state.c -o /tmp/gallery_selection_test
-/tmp/gallery_selection_test
-cc -O1 -Wall -Igallery_stubs -I../main -I../main/pmic -I../main/rtc -I../main/imu -I../main/screen_driver \
-    gallery_labels_test.c ../main/runtime_state.c -o /tmp/gallery_labels_test
-/tmp/gallery_labels_test
+run_test mono_fast_test -Istub -I$M mono_fast_test.c $M/mono_fast.c
+run_test hl_cfg_test -I../main hl_cfg_test.c ../main/hl_cfg.c
+run_test slideshow_policy_test -I../main slideshow_policy_test.c ../main/slideshow_policy.c
+run_test slideshow_test -Islideshow_stubs -Iproto_stubs -I../main \
+    slideshow_test.c ../main/slideshow_policy.c ../main/hl_cfg.c ../main/runtime_state.c
+run_test tap_wake_test -Itap_wake_stubs -Islideshow_stubs -Iproto_stubs -Irtc_stubs -I../main \
+    tap_wake_test.c ../main/imu/tap_guard.c ../main/runtime_state.c
+run_test fw_retire_test -I../main fw_retire_test.c ../main/fw_retire.c
+run_test tap_guard_test -I../main/imu tap_guard_test.c ../main/imu/tap_guard.c
+run_test runtime_state_test -Igallery_stubs -I../main runtime_state_test.c ../main/runtime_state.c
+run_test status_cache_test -Iproto_stubs -I../main -DSTATUS_CACHE_SOURCE='"../main/status_cache.c"' \
+    status_cache_test.c ../main/runtime_state.c
+run_test proto_test -Iproto_stubs -I../main -DPROTO_SOURCE='"../main/proto.c"' \
+    proto_test.c ../main/proto_device.c ../main/proto_preview.c \
+    ../main/runtime_state.c ../main/slideshow_policy.c
+
+run_gallery() {
+    test_name=$1
+    shift
+    run_test "$test_name" -Wextra -Igallery_stubs -I../main -I../main/pmic -I../main/rtc \
+        -I../main/imu -I../main/screen_driver "$test_name.c" ../main/runtime_state.c "$@"
+}
+
+run_gallery gallery_test -DGALLERY_SOURCE='"../main/gallery.c"'
+run_gallery gallery_link_test -include gallery_stubs/host_string.h \
+    ../main/gallery.c ../main/gallery_catalog.c ../main/gallery_selection.c \
+    ../main/gallery_persistence.c ../main/gallery_render.c ../main/gallery_picker.c \
+    ../main/file_store.c ../main/frame.c
+run_gallery gallery_catalog_test
+run_gallery gallery_refresh_test
+run_gallery gallery_startup_test
+run_gallery gallery_mono_image_test ../main/frame.c
+run_gallery gallery_selection_test
+run_gallery gallery_labels_test
 echo "OK runtime/cache/protocol/gallery session checks"
-cc -O1 -Wall -Itf_stubs tf_card_test.c -o /tmp/tf_card_test
-/tmp/tf_card_test
+run_test tf_card_test -Itf_stubs tf_card_test.c
 
-cc -O1 -Wall -Wextra -I../main remote_policy_test.c ../main/remote_policy.c -o /tmp/remote_policy_test
-/tmp/remote_policy_test
-cc -O1 -Wall -Wextra -Iremote_stubs -I../main remote_lifecycle_test.c ../main/remote_policy.c ../main/runtime_state.c -o /tmp/remote_lifecycle_test
-/tmp/remote_lifecycle_test
-cc -O1 -Wall -Wextra -Iremote_stubs -I../main -I../main/pmic buttons_test.c -o /tmp/buttons_test
-/tmp/buttons_test
-cc -O1 -Wall -Wextra -Iremote_stubs -I../main logbuf_retention_test.c -o /tmp/logbuf_retention_test
-/tmp/logbuf_retention_test
+run_test remote_policy_test -Wextra -I../main remote_policy_test.c ../main/remote_policy.c
+run_test remote_lifecycle_test -Wextra -Iremote_stubs -I../main \
+    remote_lifecycle_test.c ../main/remote_policy.c ../main/runtime_state.c
+run_test buttons_test -Wextra -Iremote_stubs -I../main -I../main/pmic buttons_test.c
+run_test logbuf_retention_test -Wextra -Iremote_stubs -I../main logbuf_retention_test.c
 
-cc -O1 -Wall -Istub -I../main -I../main/screen_driver remote_frame_test.c ../main/frame.c -o /tmp/remote_frame_test
-/tmp/remote_frame_test
+run_test remote_frame_test -Istub -I../main -I../main/screen_driver remote_frame_test.c ../main/frame.c
 
-cc -O1 -Wall -Wextra -Istub -I$M mono_bitmap_test.c $M/mono_fast.c -o /tmp/mono_bitmap_test
-/tmp/mono_bitmap_test
+run_test mono_bitmap_test -Wextra -Istub -I$M mono_bitmap_test.c $M/mono_fast.c
 
-cc -O1 -Wall -Wextra -DCONFIG_HL_MONO_FAST=1 -Iscreen_stubs -Istub -I$M \
-    screen_mono_test.c $M/screen_driver.c $M/mono_fast.c -o /tmp/screen_mono_test
-/tmp/screen_mono_test
+run_test screen_mono_test -Wextra -DCONFIG_HL_MONO_FAST=1 -Iscreen_stubs -Istub -I$M \
+    screen_mono_test.c $M/screen_driver.c $M/mono_fast.c
 
-cc -O1 -Wall -Wextra -DCONFIG_HL_MONO_FAST=0 -Iscreen_stubs -Istub -I$M \
-    screen_mono_test.c $M/screen_driver.c $M/mono_fast.c -o /tmp/screen_mono_disabled_test
-/tmp/screen_mono_disabled_test
+run_test screen_mono_disabled_test -Wextra -DCONFIG_HL_MONO_FAST=0 -Iscreen_stubs -Istub -I$M \
+    screen_mono_test.c $M/screen_driver.c $M/mono_fast.c
 
-cc -O1 -Wall -Wextra -Iusb_wake_stubs -Iremote_stubs -I../main usb_watch_test.c -o /tmp/usb_watch_test
-/tmp/usb_watch_test
-cc -O1 -Wall -Wextra -Iusb_wake_stubs -Iremote_stubs -I../main usb_wake_test.c ../main/runtime_state.c -o /tmp/usb_wake_test
-/tmp/usb_wake_test
+run_test usb_watch_test -Wextra -Iusb_wake_stubs -Iremote_stubs -I../main usb_watch_test.c
+run_test usb_wake_test -Wextra -Iusb_wake_stubs -Iremote_stubs -I../main \
+    usb_wake_test.c ../main/runtime_state.c
