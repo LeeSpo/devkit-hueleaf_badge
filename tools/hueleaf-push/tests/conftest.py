@@ -22,6 +22,10 @@ from fake_hueleaf import SlideshowDevice
 _NO_BODY = object()  # A POST containing JSON null is different from a GET.
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "fine_frame: run a full-resolution fine-mode conversion")
+
+
 class GuiClient:
     def __init__(self, port):
         self.origin = f"http://127.0.0.1:{port}"

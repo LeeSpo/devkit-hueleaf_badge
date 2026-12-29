@@ -1,5 +1,7 @@
 # HueLeaf 遥控 Android
 
+> **下载状态**　目前提供客户端源码，尚未单独发布 APK。正式 APK 将在 [Releases](https://github.com/LeeSpo/devkit-hueleaf_badge/releases) 以 `android-v*` 标签独立提供。日常通过 USB 传图和机身按键看图无需手机。
+
 HueLeaf v2 彩叶相框的配套 Android 蓝牙遥控客户端，支持 Android 6.0（API 23）及以上系统。
 
 配合 HueLeaf v2 固件，手机可作为相框的无线随身遥控器，实现浏览图库、远程切图、状态查看与一键休眠，完全无需 Wi-Fi 或局域网。

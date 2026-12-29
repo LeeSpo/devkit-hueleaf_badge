@@ -8,6 +8,17 @@ import gui_images
 import gui_devices
 from fake_hueleaf import FakeHueLeaf
 
+FINE = pytest.param("fine", marks=pytest.mark.fine_frame)
+
+
+@pytest.mark.parametrize("data", [b"", b"\xff" * 128, b"\xe9" + bytes(191)])
+def test_tf_update_rejects_non_app_before_opening_port(tmp_path, data, monkeypatch):
+    path = tmp_path / "firmware.bin"
+    path.write_bytes(data)
+    monkeypatch.setattr(P, "Device", lambda port: pytest.fail("wrong BIN reached serial port"))
+    with pytest.raises(SystemExit, match="独立应用镜像"):
+        P.main(["--port", "fixture", "--firmware", str(path)])
+
 
 def gradient():
     img = Image.new("RGB", (600, 900))
@@ -17,27 +28,39 @@ def gradient():
     return img
 
 
-def test_illustration_is_flat_and_photo_dithers():
+@pytest.fixture(scope="module")
+def photo_gradient():
+    return F.convert(gradient(), style="photo")
+
+
+def test_illustration_is_flat_and_photo_dithers(photo_gradient):
     img = Image.new("RGB", (480, 720), (0xC6, 0x3B, 0x35))
     ImageDraw.Draw(img).rectangle([100, 100, 300, 500], fill=(0x31, 0x5E, 0xAE))
     ids, _ = F.convert(img, style="illustration")
     assert ids[0] == 3 and ids[300 * 480 + 200] == 5 and set(ids) == {3, 5}
-    g = gradient()
-    flat, _ = F.convert(g, style="illustration")
-    dith, _ = F.convert(g, style="photo")
+    flat, _ = F.convert(gradient(), style="illustration")
+    dith, _ = photo_gradient
     changes = lambda a: sum(a[i] != a[i + 1] for i in range(0, len(a) - 1))
     assert changes(dith) > 5 * changes(flat)      # dithering -> many more transitions
 
 
-def test_preview_uses_only_panel_palette_and_matches_frame():
-    ids, fr = F.convert(gradient(), style="photo")
+def test_preview_uses_only_panel_palette_and_matches_frame(photo_gradient):
+    ids, fr = photo_gradient
     png = F.render_frame(fr)
     assert png.size == (480, 720)
     assert {c for _, c in png.getcolors(10)} <= {rgb for _, rgb in F.PALETTE}
     assert png.tobytes() == bytes(c for i in ids for c in F.INK_RGB[i])
 
 
-@pytest.mark.parametrize("style", ["photo", "fine"])
+def assert_grey_preview(preview, frame):
+    assert preview.size == (480, 720)
+    assert preview.tobytes() == F.render_frame(frame).tobytes()
+    ids = F.unpack(frame)
+    # Ink coverage averages reflected light. Mid-grey in sRGB needs about 24% white.
+    assert set(ids) == {0, 1} and 0.22 < ids.count(1) / len(ids) < 0.25
+
+
+@pytest.mark.parametrize("style", ["photo", FINE])
 def test_gui_placement_preview_matches_stored_frame(monkeypatch, style):
     import hueleaf_gui as G
     monkeypatch.setattr(gui_images, "_frames", {})
@@ -48,12 +71,10 @@ def test_gui_placement_preview_matches_stored_frame(monkeypatch, style):
                        place={"rotate": 0, "scale": 4, "ox": 0, "oy": 0})
     _, frame = gui_images._frames[result["id"]]
     preview = Image.open(io.BytesIO(base64.b64decode(result["preview"].split(",", 1)[1])))
-    assert preview.tobytes() == F.render_frame(frame).tobytes()
-    ids = F.unpack(frame)
-    assert set(ids) == {0, 1} and 0.22 < ids.count(1) / len(ids) < 0.25
+    assert_grey_preview(preview, frame)
 
 
-@pytest.mark.parametrize("style", ["photo", "fine"])
+@pytest.mark.parametrize("style", ["photo", FINE])
 def test_cli_preview_and_binary_match(tmp_path, monkeypatch, style):
     source, preview, binary = (tmp_path / name for name in ("grey.png", "preview.png", "frame.bin"))
     Image.new("RGB", (120, 180), (128, 128, 128)).save(source)
@@ -62,9 +83,8 @@ def test_cli_preview_and_binary_match(tmp_path, monkeypatch, style):
                    "--preview", str(preview), "--save-bin", str(binary)]) == 0
     frame = binary.read_bytes()
     assert len(frame) == 172800 and F.CHROMA_W == 18
-    assert Image.open(preview).tobytes() == F.render_frame(frame).tobytes()
-    ids = F.unpack(frame)
-    assert set(ids) == {0, 1} and 0.22 < ids.count(1) / len(ids) < 0.25
+    with Image.open(preview) as image:
+        assert_grey_preview(image, frame)
 
 
 def test_pack_unpack_roundtrip_random():
@@ -117,7 +137,7 @@ def test_protocol_list_delete_order_upload():
             pass
 
 
-@pytest.mark.parametrize("style", ["illustration", "fine"])
+@pytest.mark.parametrize("style", ["illustration", FINE])
 def test_gui_server_convert_and_device_endpoints(gui_http, connect_fake, style):
     fake = connect_fake(FakeHueLeaf(["a.bin", "b.bin"], fw="1.4.0"))
     assert b"HueLeaf" in gui_http.fetch("/")[2]
@@ -167,8 +187,8 @@ def test_send_failure_is_plain_chinese(gui_http, monkeypatch, capsys):
     def boom(port):
         raise serial.SerialException("[Errno 13] could not open port /dev/ttyS0: Permission denied")
     monkeypatch.setattr(gui_devices, "device", boom)
-    fid = G.convert("data:," + base64.b64encode(_png()).decode(), "x.png", "photo", "crop", "portrait")["id"]
-    job = G.start_send(fid, "", "/dev/ttyS0", True)
+    gui_images._frames["frame"] = ("photo", b"\x55" * F.FRAME_BYTES)
+    job = G.start_send("frame", "", "/dev/ttyS0", True)
     result = gui_http.wait_job(job)
     assert result["state"] == "error"
     assert result["error"] == "连不上设备：没插好或没权限（也可能被其他程序占用）"
@@ -193,7 +213,7 @@ def test_port_preselection_only_hueleaf(monkeypatch):
     import hueleaf_gui as G
     monkeypatch.setattr(G, "DEFAULT_PORT", None)
     assert G.default_port([("/dev/ttyS0", "n/a", False), ("COM3", "Bluetooth", False)]) is None
-    assert G.default_port([("/dev/ttyS0", "", False), ("/dev/cu.usbmodem1101", "USB JTAG", True)]) == "/dev/cu.usbmodem1101"
+    assert G.default_port([("/dev/ttyS0", "", False), ("/dev/cu.usbmodemTEST", "USB JTAG", True)]) == "/dev/cu.usbmodemTEST"
     monkeypatch.setattr(G, "DEFAULT_PORT", "COM9")
     assert G.default_port([]) == "COM9"
 

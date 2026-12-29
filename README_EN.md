@@ -1,275 +1,98 @@
-# HueLeaf v2 · BLE Remote Gallery Firmware (Community Edition)
+# HueLeaf photo album firmware
 
-Offline photo-frame firmware for the OSPTEK HueLeaf (ESP32-C5 · 3.7″ 6-color e-paper), designed to hang on your bag or sit on your desk.
+**For the original OSPTEK HueLeaf Base · ESP32-C5 · 3.7-inch six-color display (480 × 720)**
 
-<p align="center">
-  <img src="docs/images/banner_en.png" alt="OSPTEK HueLeaf E-Paper Development Kit, Base Edition" width="100%">
-</p>
+[Download firmware and desktop tools](https://github.com/LeeSpo/devkit-hueleaf_badge/releases) · [Installer guide in Chinese](tools/hueleaf-workspace/README.md) · [简体中文](README.md)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/MCU-ESP32--C5-1E1E1E?style=for-the-badge" alt="MCU">
-  <img src="https://img.shields.io/badge/PMU-AXP2101-D93A2B?style=for-the-badge" alt="PMU">
-  <img src="https://img.shields.io/badge/E--Paper-3.7%22%206--Color-F0BE32?style=for-the-badge" alt="Display">
-  <img src="https://img.shields.io/badge/Wi--Fi%206-2.4%20%2F%205%20GHz-2058C4?style=for-the-badge" alt="Wi-Fi">
-  <img src="https://img.shields.io/badge/RTC-PCF8563-2E8B4A?style=for-the-badge" alt="RTC">
-</p>
+Transfer photos over USB, unplug the frame and browse with the buttons or start a timed slideshow. Everyday viewing works offline without a phone. This is a community project independent of OSPTEK.
 
-<p align="center">
-  <a href="README.md">简体中文</a> &nbsp;|&nbsp; <b>English</b>
-</p>
+<p align="center"><img src="docs/images/device_photo.jpg" alt="Original HueLeaf Base with a six-color display" width="380"></p>
 
-<img src="docs/images/divider.svg" alt="" width="100%" height="6">
+| Task | What you need |
+| --- | --- |
+| Store photos, browse and play a slideshow | Original Base and a FAT32 microSD / TF card |
+| Install firmware, manage photos or set the clock | Windows, macOS or Linux, a USB data cable and Python **3.12.x** |
+| Control the gallery from a phone | v2 firmware, the Android client and Bluetooth. Initial setup uses a computer |
+| Display one photo over USB without a card | Development feature requiring compatible firmware and tools. Use a card with v2.0.0 |
 
-## 📖 Overview
+> **Check your board before installing.** A matching chip or display size alone does not establish compatibility. Moving from stock firmware or v1 to v2 replaces the factory application area. Keep this unit’s full flash backup and matching `.sha256` file to restore its original layout.
 
-This project provides an offline photo album firmware tailored for the **OSPTEK HueLeaf** development kit (powered by ESP32-C5 with a 3.7-inch 480×720 6-color E-Paper display).
+## Download and install
 
-Photos are stored on a TF / MicroSD card, and you can easily manage and upload images from your PC over USB. You can flip pages using physical buttons or by gently tapping the frame, or use the dedicated Android companion app for Bluetooth Low Energy (BLE) wireless control—no Wi-Fi or router needed.
+1. Open [Releases](https://github.com/LeeSpo/devkit-hueleaf_badge/releases) and choose a **HueLeaf v2.x** firmware release without the **Pre-release** badge. Initial setup needs internet access for Python packages. You can skip the source archives, Git and ESP-IDF.
+2. Download and extract **`hueleaf-installer.zip`**. It includes the desktop photo tool. The installer can download firmware by version. For manual selection, also download **`hueleaf-firmware-VERSION.bin`** from the same release.
+3. Back up important photos. With the frame off, insert the FAT32 card. Check for a leftover `/update/firmware.bin` and remove it from the update directory before startup. Connect the frame using the data cable.
 
-<p align="center"><img src="docs/images/device_photo.jpg" alt="HueLeaf" width="420"></p>
+| System | Start the installer from the extracted directory |
+| --- | --- |
+| Windows | Double-click `install.bat` |
+| macOS | Double-click `install.command` or run `bash hueleaf.sh` |
+| Linux | Run `bash hueleaf.sh` |
 
-> [!NOTE]
-> - **Version Notice**: Starting from v2.0, development focuses exclusively on the BLE remote architecture. The legacy stock-preserving edition is frozen at v1.5.0 (see [Branches and Archive Policy](firmware/hueleaf-gallery/docs/branches.md)).
-> - **Partition Layout**: v2 uses a dedicated partition layout (`remote-v1`) to maximize storage for gallery and BLE remote features. First-time installation replaces the factory app area; the installer automatically backs up the entire flash beforehand for easy recovery.
-> - **Disclaimer**: This is a community open-source project and is not affiliated with or endorsed by OSPTEK.
+4. Choose **安装固件** (Install firmware), select a version or enter the local installation BIN path, then check the serial port. The tool backs up the full 4 MiB of flash first. Note the backup location and review the migration warning before confirming. Leave the device connected until installation finishes.
+5. **Already on v2?** Follow the same process. Updates within the same layout preserve the Bluetooth pairing partition. Update the desktop tool as well.
 
----
+**Three different files use the BIN extension.** Give the release BIN to the USB installer. Photo frames go in `/img/`. Card updates require a standalone application image matching the installed layout. Never rename a release BIN for a card update or write it as a whole-flash backup.
 
-## ✨ Key Features
+With the older installer shipped in v2.0.0, prefer selecting a release by version. It also accepts arbitrary BIN files, so verify the name and source before choosing a local file.
 
-- 🎨 **Vibrant 6-Color E-Paper Display**: Optimized dithering algorithms for the 3.7″ 480×720 display (black, white, yellow, red, blue, green).
-- ⚡ **MonoFast Differential Refresh**: Image lists, status screens and strictly black/white images compare successive frames and skip unchanged images; a [rectangle-update API](firmware/hueleaf-gallery/docs/mono-partial-refresh.md) is available. Changed frames still transfer full panel RAM; initial and periodic cleaning may flash the whole screen.
-- 📱 **BLE Wireless Remote Control**: Modern Android companion app (Material 3) supporting wireless gallery browsing (with CJK label support), remote photo switching, and battery/status monitoring.
-- 🖥️ **Cross-Platform PC Tools**: Driver-free Web GUI and Python CLI supporting drag-and-drop crop, live preview, batch upload, and RTC time sync.
-- ⏱️ **Scheduled Deep-Sleep Playback**: Automatic photo rotation at configurable intervals with ultra-low-power deep sleep between switches. Screen retains images with zero power consumption.
-- 📳 **Motion / Tap Interaction**: Onboard 3-axis accelerometer allows double-tapping the frame to change pictures or wake from sleep.
-- 🛡️ **Safe Flashing & Upgrades**: Cross-platform installer with automatic flash backup; supports automatic TF card OTA firmware updates on boot.
+## Display your first photo
 
----
+1. Select **打开传图 GUI** in the installer. On first use it installs image conversion packages and opens a local page in your browser.
+2. Select the serial port, drop a photo into **传图片**, then crop or rotate it and check the six-color preview.
+3. Click **发送到相框** (Send). Send more photos if needed. Click **结束传图** (Finish transfer) to release the buttons.
+4. Go to **图库与轮播** (Gallery and slideshow) and click **显示** (Display) next to the photo. Sending saves the file and leaves the current picture on screen.
 
-## 🚀 Quick Start
+See the [desktop guide](tools/hueleaf-push/README.md) for batch uploads, ordering and CLI commands.
 
-### 1. Download Installer and Firmware
+## Buttons and slideshow
 
-Head to the GitHub Releases page and download:
-- **Installer Package**: `hueleaf-installer.zip`
-- **Firmware Binary**: `hueleaf-firmware-<version>.bin`
-- **Android App** (optional): APK available in companion Releases.
+Wait for startup, refresh or upload to finish before pressing a button.
 
-### 2. Flash Firmware
+| Action | Viewing a photo | In the monochrome picker |
+| --- | --- | --- |
+| Press BOOT | Previous photo | Move down |
+| Hold BOOT for about a second | Open picker | Display selection |
+| Press Power | Next photo | Next page, or move up with tap navigation on |
+| Double-tap with `tap_next=1` | Next photo | Next page |
 
-Extract `hueleaf-installer.zip` and connect the HueLeaf frame to your PC via USB (Python 3.12+ required):
+- **Slideshow** — Select photos and set the interval in **图库与轮播**, then click **保存更改** (Save changes). USB data connections pause the timer. Unplug to start it. The frame sleeps between updates. Holding Power shuts it down and stops the slideshow.
+- **Display** — Hide the time, battery level and photo number under **相框显示** (Display settings). These values update on refresh.
+- **Android remote** — [Client source and build instructions](android/hueleaf-remote/README.md) are available. The v2.0.0 release contains no APK and no separate APK has been published yet. If you have built the client, set a four-digit Bluetooth PIN over USB in **相框显示**, restart the frame and scan with the same PIN in the app. Use USB to transfer photos.
 
-- **Windows**: Double-click `install.bat`
-- **macOS**: Double-click `install.command`
-- **Linux**: Run `bash hueleaf.sh`
+<details>
+<summary>Card layout, settings and command line</summary>
 
-Follow the interactive prompts: choose "Install Firmware", select your downloaded `.bin` file and serial port. The installer will automatically take a backup of the flash and flash the firmware.
+| Card path | Purpose |
+| --- | --- |
+| `/img/*.bin` | Six-color frames, 172800 bytes each, converted by the desktop tool |
+| `/img/index.txt` | Optional ordering, one filename per line. Defaults to filename order |
+| `/img/slideshow.txt` | Optional slideshow selection |
+| `/img/.labels/` | Picker labels generated by the desktop tool |
+| `/hueleaf.cfg` | One `key=value` per line. Comments start with `#` |
 
-Or install directly via CLI:
-```bash
-bash hueleaf.sh install ./hueleaf-firmware-<version>.bin --port /dev/ttyACM0
-# Windows: install.bat install .\hueleaf-firmware-<version>.bin --port COM5
-```
+Set `slideshow_enabled=1` to enable playback and `slideshow_interval_min=60` to change the interval in minutes (1–10080). `tap_wake=1` enables double-tap wake in ordinary slideshow mode. Bluetooth mode manages wake separately. `tap_next=1` enables tap navigation and `mono_fast=0` disables monochrome fast refresh. The last two settings persist. Explicitly set `tap_next=0` or `mono_fast=1` and restart to reset them.
 
-For full details, see the [Installer & Workspace Guide](tools/hueleaf-workspace/README.md).
+From the extracted directory, run `bash hueleaf.sh gui` or `install.bat gui` on Windows. From a source checkout, run `./tools/hueleaf-workspace/hueleaf.sh gui`. With dependencies installed you can also run `python3 hueleaf_gui.py` under `tools/hueleaf-push/`.
 
----
+</details>
 
-## 📂 TF Card Layout (FAT32)
+## Troubleshooting and recovery
 
-Format your MicroSD / TF card as FAT32. The layout is organized as follows:
+**Missing port?** Check the cable supports data and close other programs using the port. To enter download mode, hold BOOT, press and release RST, then release BOOT. Select the port again.
 
-```text
-/img/*.bin           172,800-byte 6-color image frames (converted via PC tool)
-/img/index.txt       (Optional) Custom display order, one file name per line; otherwise alphabetical
-/img/slideshow.txt   (Optional) Playlist for scheduled rotation (configured via Web GUI)
-/img/.labels/        (Optional) Rendered name labels for fast MonoFast menu display
-/update/firmware.bin (Optional) Firmware update file; applied on boot and renamed to firmware.bin.done
-/hueleaf.cfg         (Optional) Configuration file for hardware switches
-```
+**Screen flashing or taking a while?** A full six-color refresh can take tens of seconds. MonoFast menus may flash on first use or periodic cleanup. Wait until the display settles.
 
-- **Power-Off Memory**: Remembers the current photo by file name across power cuts and battery replacements.
-- **Upload Protection**: Physical buttons are locked during USB file transfer to prevent accidental interruptions.
+**Returning to stock?** Locate the full backup made on this device before the first migration. Check its identity and checksum using the [recovery guide](firmware/hueleaf-gallery/docs/flash-layout.md). For routine firmware upgrades, simply use the installer.
 
----
+## Development and references
 
-## 🖥️ PC Tools & Web GUI (hueleaf-push)
+[Releases](https://github.com/LeeSpo/devkit-hueleaf_badge/releases) lists published builds. The `dev` branch includes unreleased features. The v1 line that retained the factory app is archived.
 
-The repository provides a Web GUI and command-line tools under `tools/hueleaf-push`. See [tools/hueleaf-push/README.md](tools/hueleaf-push/README.md) for full documentation.
+- [Firmware](firmware/hueleaf-gallery/README.md) · [Branches and archives](firmware/hueleaf-gallery/docs/branches.md) · [Release history](firmware/hueleaf-gallery/docs/release-notes.md)
+- [BLE protocol](firmware/hueleaf-gallery/docs/ble-protocol.md) · [Remote and sleep](firmware/hueleaf-gallery/docs/remote-control.md) · [Software test records](firmware/hueleaf-gallery/docs/remote-validation.md)
+- [OSPTEK upstream](https://github.com/osptek/devkit-hueleaf_base) · [Original schematic](hardware/HueLeaf_Base_Schematic_V1.0.pdf) · [Placement](hardware/HueLeaf_Base_Placement.pdf) · [Upstream examples](examples/)
 
-### Launch the Web GUI
+## License and credits
 
-Run the GUI from the workspace or installer:
-```bash
-./hueleaf.sh gui
-# Or in tools/hueleaf-push: python -m gui
-```
-
-In the browser GUI, you can:
-- Drag and drop pictures for instant 6-color conversion with crop, rotate, and dithering adjustments;
-- Batch upload photos to the TF card with automatically rendered labels;
-- Manage the photo gallery and easily check/uncheck photos for the slideshow playlist;
-- Sync your PC clock to the onboard RTC and configure the 4-digit BLE remote PIN.
-
-### Command Line Examples
-
-```bash
-cd tools/hueleaf-push && pip install -r requirements.txt
-
-# Convert and preview locally
-python hueleaf_push.py photo.jpg --preview out.png
-
-# Convert, upload with progress bar, and display
-python hueleaf_push.py -p /dev/ttyACM0 photo.jpg --rotate 90 --fit pad
-
-# Manage files and query status
-python hueleaf_push.py -p /dev/ttyACM0 --list            # List images on TF card
-python hueleaf_push.py -p /dev/ttyACM0 --show photo.bin  # Display specific image
-python hueleaf_push.py -p /dev/ttyACM0 --set-time        # Synchronize RTC time
-python hueleaf_push.py -p /dev/ttyACM0 --info            # Check battery and status
-python hueleaf_push.py -p /dev/ttyACM0 --log             # Read firmware logs
-
-# Offline conversion: generate .bin to manually copy into /img/
-python hueleaf_push.py photo.jpg --save-bin output.bin
-```
-
----
-
-## 📱 Android BLE Remote App
-
-HueLeaf v2 features native Bluetooth Low Energy remote control:
-
-1. **Set PIN**: In the PC Web GUI under "Display Settings", enter a 4-digit PIN (e.g. `1234`) and save.
-2. **Connect**: Open the Android App, grant Bluetooth permissions, enter the same PIN, and tap "Scan". Tap your HueLeaf device to pair.
-3. **Control**:
-   - **Switch Photos**: Previous, Next, or jump directly to any photo;
-   - **Browse Gallery**: View all images with labels, identify the active picture, and inspect slideshow status;
-   - **Device Status**: Monitor real-time battery percentage and device state;
-   - **Power Saving**: Put the device to sleep with one tap.
-
-See the [Android Remote Documentation](android/hueleaf-remote/README.md) for details.
-
----
-
-## 🎮 Physical Controls
-
-Buttons are inactive during initial boot until the first picture finishes rendering.
-
-### 1. Photo Viewing Mode
-
-| Control | Action |
-| :--- | :--- |
-| **BOOT Short Press** | Previous image (wraps around) |
-| **Power Short Press** | In deep sleep: wake and keep the current image. Once the gallery is ready: next image (wraps around). |
-| **BOOT Long Press** (~1s) | Open image selection list (MonoFast black & white) |
-| **Double-Tap Frame** | Next image (requires `tap_next=1` in config) |
-| **Power Long Press** | Hardware power off (stops timer; requires manual power on) |
-| **Reset (RST)** | Reboot device |
-
-- **Refresh Guard**: Full-color e-paper refreshing takes 10+ seconds. Inputs during refresh are ignored to avoid queueing.
-- **Feedback**: The blue charging LED blinks once when an input is accepted. The bottom status bar shows battery %, index, and RTC time.
-
-### 2. MonoFast Image Picker
-
-Long-press BOOT to open the fast 14-row list (~0.2s per scroll):
-
-| Control | Default Mode (`tap_next=0`) | Tap Mode (`tap_next=1`) |
-| :--- | :--- | :--- |
-| **BOOT Short Press** | Move cursor down | Move cursor down |
-| **Power Short Press** | Next page | Move cursor up |
-| **Double-Tap** | — | Next page |
-| **BOOT Long Press** | Confirm and display selected image | Confirm and display selected image |
-
-- Automatically exits and returns to the current image after 60 seconds of inactivity.
-
----
-
-## ⚙️ Configuration & Slideshow
-
-### 1. Scheduled Deep-Sleep Slideshow
-
-Automatically cycles through photos at set intervals while putting the MCU into deep sleep between refreshes. The e-paper display retains the image without consuming power.
-
-- **How to enable**:
-  - Configure **Scheduled Rotation (Deep Sleep)** and interval (e.g., 60 min) in the Web GUI;
-  - Or edit `hueleaf.cfg` in the TF card root:
-    ```ini
-    slideshow_enabled=1
-    slideshow_interval_min=60
-    tap_wake=0   # Set to 1 to allow double-tap wake from deep sleep
-    ```
-- **Custom Playlist**: In the Web GUI, check/uncheck images to select which photos participate in the rotation.
-- **Wakeup**: Connecting USB pauses sleep. Press Reset to wake up immediately, or enable `tap_wake=1` to wake by double-tapping the casing.
-
-### 2. `hueleaf.cfg` Options
-
-Place `hueleaf.cfg` in the TF card root (`#` indicates comments):
-
-| Option | Default | Description |
-| :--- | :---: | :--- |
-| `slideshow_enabled` | `0` | `1` to enable scheduled rotation, `0` to disable |
-| `slideshow_interval_min` | `60` | Rotation interval in minutes (1–10080) |
-| `tap_wake` | `0` | `1` to allow double-tap to wake from deep sleep |
-| `tap_next` | `0` | `1` to enable double-tap to flip images and remap menu keys |
-| `mono_fast` | `1` | `1` for fast black/white menu refresh (~0.2s), `0` for full refresh |
-
----
-
-## 🛠️ Troubleshooting & Recovery
-
-### 1. Serial Port Not Detected / Download Mode
-- The ESP32-C5 native USB typically enters download mode automatically.
-- If not recognized, **hold the BOOT button while plugging in USB** (or hold BOOT and press the RST button), then release to enter ROM download mode.
-
-### 2. Restore Factory or Unbrick
-- **Restore from Backup**: The installer automatically creates a backup (e.g., `backup.bin`) on first install. To restore:
-  ```bash
-  esptool.py --chip esp32c5 write_flash 0 backup.bin
-  ```
-- **Restore Factory Firmware**:
-  ```bash
-  esptool.py --chip esp32c5 erase_flash
-  esptool.py --chip esp32c5 write_flash 0x0 examples/3.7einkDvb/firmware/3.7einkDvb_factory_0x0.bin
-  ```
-
-### 3. Why is the screen refresh slow?
-This is normal. Six-color full-color e-paper requires multiple voltage-driving phases for particle movement, taking 10–15 seconds for a complete refresh. The firmware locks key inputs during this period to protect screen integrity.
-
----
-
-## 📋 Hardware Specifications
-
-| Item | Specification |
-| :--- | :--- |
-| **MCU** | ESP32-C5 (ESP32-C5HF4, RISC-V) |
-| **Display** | 3.7″ 6-color E-Paper EPD037A02, 480 × 720 (black, white, red, yellow, blue, green) |
-| **Wireless** | Dual-band Wi-Fi 6 (2.4 / 5 GHz) + Bluetooth 5 (LE) |
-| **Power Management** | AXP2101 PMIC (charging, fuel gauge, power rails) |
-| **Real-Time Clock** | PCF8563 RTC |
-| **Motion Sensor** | MSA321 3-axis accelerometer |
-| **Storage** | 4 MB Flash, MicroSD / TF card expansion |
-| **I/O & Buttons** | Type-C USB (Native USB-Serial-JTAG), RST, Power, BOOT buttons |
-| **LEDs** | Charging (Blue), Power/Running (Green) |
-
-Full schematics: [hardware/HueLeaf_Base_Schematic_V1.0.pdf](hardware/HueLeaf_Base_Schematic_V1.0.pdf). Component placement: [hardware/HueLeaf_Base_Placement.pdf](hardware/HueLeaf_Base_Placement.pdf).
-
----
-
-## 📚 Developer References
-
-- **Firmware Architecture & Partitions**: [firmware/hueleaf-gallery/README.md](firmware/hueleaf-gallery/README.md)
-- **BLE Protocol & Sleep Flow**: [firmware/hueleaf-gallery/docs/ble-protocol.md](firmware/hueleaf-gallery/docs/ble-protocol.md) · [remote-control.md](firmware/hueleaf-gallery/docs/remote-control.md)
-- **Hardware Validation Record**: [firmware/hueleaf-gallery/docs/remote-validation.md](firmware/hueleaf-gallery/docs/remote-validation.md)
-- **Branch and Release Archive**: [firmware/hueleaf-gallery/docs/branches.md](firmware/hueleaf-gallery/docs/branches.md)
-- **Upstream Repository**: [osptek/devkit-hueleaf_base](https://github.com/osptek/devkit-hueleaf_base)
-
----
-
-## 📄 License
-
-This repository is distributed under the [GPL-3.0](LICENSE) license.
-- Black/white fast refresh (MonoFast) waveform routines in `firmware/hueleaf-gallery/main/screen_driver/mono_fast.c` are ported from [FrameFilm](https://github.com/kirmisaki/FrameFilm) by kirmisaki (GPL-3.0-or-later);
-- Upstream code (`examples/`, etc.) retains its original [Apache-2.0](LICENSE-APACHE-2.0) license;
-- Hardware design files and documentation (`hardware/`, `docs/`) are licensed under [CC BY-NC-SA 4.0](LICENSE-CC-BY-NC-SA-4.0);
-- Other third-party libraries remain under their respective licenses.
+This project uses [GPL-3.0](LICENSE). The [MonoFast waveform driver](firmware/hueleaf-gallery/main/screen_driver/mono_fast.c) is ported from kirmisaki’s [FrameFilm](https://github.com/kirmisaki/FrameFilm) (GPL-3.0-or-later). Upstream examples retain [Apache-2.0](LICENSE-APACHE-2.0). Hardware files and documentation in `hardware/` and `docs/` use [CC BY-NC-SA 4.0](LICENSE-CC-BY-NC-SA-4.0). Other third-party components retain their own licenses.

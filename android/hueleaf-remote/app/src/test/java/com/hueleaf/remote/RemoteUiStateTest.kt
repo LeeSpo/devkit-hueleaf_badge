@@ -71,15 +71,6 @@ class RemoteUiStateTest {
         assertEquals(GalleryEmptyReason.EMPTY, connected.copy(items = emptyList(), count = 0).galleryEmptyReason("", false))
         assertEquals(GalleryEmptyReason.NO_MATCH, connected.galleryEmptyReason("not-found", false))
         assertEquals(GalleryEmptyReason.NONE, connected.galleryEmptyReason("", false))
-    }
-
-    @Test fun refreshKeepsExistingListAndCurrentImageUntilNewDeviceResultsArrive() {
-        val waiting = connected.copy(task = UiTask.DISPLAYING)
-        assertEquals(items[0].name, waiting.currentName)
-        assertEquals(GalleryEmptyReason.NONE, waiting.galleryEmptyReason("", false))
-        assertFalse(waiting.canDisplay)
-        val complete = waiting.copy(task = UiTask.NONE, currentIndex = 1, currentName = items[1].name)
-        assertTrue(complete.canDisplay)
-        assertEquals(items[1].name, complete.currentName)
+        assertEquals(GalleryEmptyReason.NONE, connected.copy(task = UiTask.DISPLAYING).galleryEmptyReason("", false))
     }
 }

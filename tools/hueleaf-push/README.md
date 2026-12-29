@@ -1,10 +1,12 @@
 # hueleaf-push
 
-把图片转换成 HueLeaf（EPD037A02，480×720，6 色）可显示的格式。通过 USB 可保存到 TF 卡 `/img/`，也可在无卡时直接显示。
+把图片转换成 HueLeaf（EPD037A02，480×720，6 色）可显示的格式，通过 USB 保存到 TF 卡 `/img/`。无卡直接显示需要兼容的开发版固件和电脑工具，v2.0.0 仍需插卡。
+
+**已下载 Release 的用户**　解压 `hueleaf-installer.zip`，在安装器里选「打开传图 GUI」，即可使用本地网页。初次传图请先看 [第一张照片](../../README.md#第一张照片)。
 
 本工具包含跨平台 Web 图形界面与 Python 命令行工具，支持图片色彩抖动、自由取景、批量上传相框，以及硬件时钟同步、轮播名单管理与手机遥控 PIN 码配置。相关分支与版本说明见[分支与归档标签](../../firmware/hueleaf-gallery/docs/branches.md)。
 
-## Mac 上打开图形界面
+## 从源码打开图形界面
 
 **最简单：** 在访达里双击 `tools/hueleaf-push/HueLeaf.command`。第一次会自动准备环境（需联网，约 1 分钟），之后秒开。
 如果提示“无法验证开发者”：右键该文件 →「打开」→「打开」（只需一次）。Windows 双击 `HueLeaf.bat`。
@@ -18,7 +20,9 @@ pip install -r requirements.txt                       # 只需第一次
 python3 hueleaf_gui.py
 ```
 
-浏览器会自动打开一个本地页面（只监听 127.0.0.1）：
+## 使用传图界面
+
+浏览器会自动打开一个本地页面（只监听 127.0.0.1）。
 
 - **无卡显示**：相框安装支持无卡显示的固件后，不插 TF 卡启动，使用 USB 数据线连接电脑。在「传图片」选图并调整取景，点「发送并显示」，等待界面报告「已显示」再拔线。墨水屏会保留画面，图片没有存入相框，重启后可以重新发送。装上 TF 卡后，界面恢复原有的图库传图操作。
 - 界面按任务分为 **「传图片」「图库与轮播」「相框显示」** 三个页签。切换页签保留当前图片、取景和设置草稿；设备连接与传图会话状态始终在页面顶部可见
@@ -78,7 +82,11 @@ python3 hueleaf_push.py photo.jpg --mode fine --preview fine.png --save-bin fine
 python3 hueleaf_push.py art.png --mode illustration --orientation landscape --fit pad
 python3 hueleaf_push.py photo.jpg                            # 自动找端口，发送并显示；新版固件支持无 TF 卡
 python3 hueleaf_push.py photo.jpg --no-show                  # 固件 1.4.0+：只保存，不刷新屏幕
-python3 hueleaf_push.py --ports | --list | --delete a.bin | --order b.bin a.bin
+python3 hueleaf_push.py --ports                            # 列出设备
+python3 hueleaf_push.py --info                             # 查看相框状态
+python3 hueleaf_push.py --list                             # 查看卡内文件
+python3 hueleaf_push.py --show a.bin                       # 显示选中的照片
+python3 hueleaf_push.py --order b.bin a.bin                # 设置顺序
 python3 hueleaf_push.py --strip off                         # 纯图片显示；--strip on 恢复底部状态栏
 python3 hueleaf_push.py --set-time                          # 通过 USB 同步电脑本地时间
 ```
@@ -87,22 +95,24 @@ python3 hueleaf_push.py --set-time                          # 通过 USB 同步�
 
 `--chroma` 仍可调整选色的色度权重；照片模式会按原图色度自适应调整，真正的灰色保持黑白混色。预览与发送使用同一份六色帧，帧格式仍为 `otp6-v1`，无需升级相框固件。旧的卡上图片不会自动重算，重新转换并发送后才会使用新算法。预览颜色基于固定参考调色板。
 
-精细模式使用 NumPy/Numba，已列入 `requirements.txt`。首次选择时会编译并缓存计算代码，后续直接使用缓存，不需要安装系统 C 编译器。已有手动安装环境请重新运行 `pip install -r requirements.txt`；工作区环境在源码仓库根目录运行 `./tools/hueleaf-workspace/setup-dev.sh`；双击启动器会检查并补齐组件。照片和插画模式仍可在未补齐精细组件时通过 Python 直接运行。
+精细模式使用 NumPy/Numba，已列入 `requirements.txt`。首次选择时会编译并缓存计算代码，后续直接使用缓存，不需要安装系统 C 编译器。已有手动安装环境请重新运行 `pip install -r requirements.txt`。安装器会在首次启动 GUI 时补齐依赖。照片和插画模式仍可在未补齐精细组件时通过 Python 直接运行。
 
 精细模式先执行最多 32 轮区域搜索，再执行最多 56 轮精细搜索，无可改进操作时提前停止。`--chroma` 影响起始照片结果，后续多尺度模型权重固定。搜索在固定六色中选择，不能恢复超出屏幕混色色域的饱和颜色，也不保证找到全局最优解。算法参考 [DBS 研究](https://docs.lib.purdue.edu/dissertations/AAI3018459/)，本实现使用固定六色和线性亮度/色差模型，未复现打印机的全部物理模型。
-
-## 测试
-
-```bash
-pip install pytest && python3 -m pytest -q tests
-```
 
 相框上长按 BOOT 可打开「选择图片」名称列表（固件 1.2.0+）。发送时会把「名称」一栏（可以是中文）渲染成小图一起存到卡上，相框无需中文字库。
 
 注意：卡上图片顺序 = `index.txt` 中列出的文件，其余（如新上传的）按字母排在后面。
 `--order` / 「保存顺序」需要固件 1.1.0 及以上（新增 `SET_ORDER` 命令）。
 
-结束传图后，主动点击「显示」、排序或操作相框按键仍会按对应操作刷新。命令行默认仍发送并显示，`--firmware` 仍在暂存升级文件后重启应用升级。升级固件后请重新启动电脑端程序并刷新页面。
+结束传图后，点「显示」或使用机身按键切换照片。命令行默认发送并显示。升级固件后请重新启动电脑端程序并刷新页面。
+
+**升级文件**　`--firmware` 只用于匹配已有布局的独立应用镜像，写到 TF 卡后会触发重启。Release 的 `hueleaf-firmware-版本.bin` 仅交给 USB 安装器。不要用此参数上传安装 BIN 或备份。
+
+## 测试
+
+```bash
+pip install pytest && python3 -m pytest -q tests
+```
 
 排查异常断连可用 `--info` 和 `--log`：1.4.0 的 `INFO` 增加 `upload_no_refresh`（静默上传能力）、`uptime_ms`（本次启动时长）与 `reset_reason`（ESP-IDF `esp_reset_reason()` 枚举值）。连续上传期间启动时长应持续增加。
 

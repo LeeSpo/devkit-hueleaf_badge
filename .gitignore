@@ -10,3 +10,19 @@ sdkconfig.old
 
 # Workspace-only tooling, artifacts and device backups
 /local/
+/.agents/
+/backups/
+**/hueleaf_backup_*.bin
+**/hueleaf_remote_*.bin
+**/hueleaf_[0-9a-f]*_*.bin
+**/hueleaf_unknown_*.bin
+**/hueleaf_efuse_*.json
+*.bin.sha256
+*.kicad_pro
+*.kicad_sch
+*.kicad_pcb
+*.kicad_prl
+*.kicad_sym
+.DS_Store
+__pycache__/
+.pytest_cache/

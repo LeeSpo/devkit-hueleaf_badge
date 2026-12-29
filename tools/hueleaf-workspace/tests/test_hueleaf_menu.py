@@ -23,7 +23,7 @@ def source(tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture")
     (project / "main").mkdir()
-    (project / "main/version.h").write_text('#define HL_FW_VERSION "1.5.0"\n')
+    (project / "main/version.h").write_text('#define HL_FW_VERSION "2.1.0-dev"\n')
     monkeypatch.setattr(workspace, "LOCAL", tmp_path / "local")
     monkeypatch.setattr(workspace, "DEFAULT_SOURCE", root)
     monkeypatch.setattr(workspace, "git", lambda source, *args: "dev" if args[0] == "branch" else "a" * 40)
@@ -32,6 +32,12 @@ def source(tmp_path, monkeypatch):
     monkeypatch.delenv("HUELEAF_REMOTE", raising=False)
     monkeypatch.delenv("HUELEAF_MIGRATE_REPLACE_STOCK", raising=False)
     return root
+
+
+@pytest.fixture
+def legacy_source(source):
+    (source / "firmware/hueleaf-gallery/main/version.h").write_text('#define HL_FW_VERSION "1.5.0"\n')
+    return source
 
 
 def answers(monkeypatch, values):
@@ -44,7 +50,8 @@ def save_package(info):
     payload = dest / "install/gallery_ota0.bin"
     payload.parent.mkdir(parents=True, exist_ok=True)
     payload.write_bytes(b"validated-test-payload")
-    record = {"layout_id": info["target"], "firmware_version": "1.5.0", "source": str(info["source"]),
+    record = {"layout_id": info["target"], "firmware_version": workspace.firmware_version(info),
+              "source": str(info["source"]),
               "branch": info["branch"], "commit": info["commit"], "project": info["kind"],
               "idf_version": workspace.IDF_VERSION, "source_sha256": "source-sha",
               "files": {"install/gallery_ota0.bin": hashlib.sha256(payload.read_bytes()).hexdigest()}}
@@ -68,31 +75,50 @@ def launcher_calls(calls):
     return [(args, kwargs) for args, kwargs in calls if args[0].endswith("hueleaf-local.sh")]
 
 
-def test_targets_have_independent_paths_and_explicit_selection_beats_environment(source, monkeypatch):
-    ordinary = workspace.layout(source, "gallery-stock-v1")
-    remote = workspace.layout(source, "remote-v1")
+def simulate_build(info, calls, monkeypatch):
+    def child(args, **kwargs):
+        calls.append((list(map(str, args)), kwargs))
+        if args[1] == "build":
+            save_package(info)
+    monkeypatch.setattr(workspace, "run", child)
+
+
+def test_v2_refuses_legacy_target_and_environment(source, monkeypatch):
+    assert workspace.layout(source)["target"] == "remote-v1"
+    with pytest.raises(RuntimeError, match="v2"):
+        workspace.layout(source, "gallery-stock-v1")
+    monkeypatch.setenv("HUELEAF_REMOTE", "0")
+    with pytest.raises(RuntimeError, match="HUELEAF_REMOTE"):
+        workspace.layout(source)
+
+
+def test_legacy_targets_have_independent_paths_and_explicit_selection_wins(legacy_source, monkeypatch):
+    ordinary = workspace.layout(legacy_source, "gallery-stock-v1")
+    remote = workspace.layout(legacy_source, "remote-v1")
     for key in ("build", "artifacts"):
         assert ordinary[key] != remote[key]
         assert ordinary[key].parent == remote[key].parent
         assert ordinary[key].name == "gallery-stock-v1"
         assert remote[key].name == "remote-v1"
-    monkeypatch.setenv("HUELEAF_REMOTE", "1")
-    assert workspace.layout(source)["target"] == "remote-v1"
-    assert not workspace.remote_build(ordinary)
+    monkeypatch.setenv("HUELEAF_REMOTE", "0")
+    assert workspace.layout(legacy_source)["target"] == "gallery-stock-v1"
     assert workspace.remote_build(remote)
-    other = workspace.layout(source.parent / "other", "remote-v1")
+    monkeypatch.setenv("HUELEAF_REMOTE", "1")
+    assert workspace.layout(legacy_source)["target"] == "remote-v1"
+    assert not workspace.remote_build(ordinary)
+    other = workspace.layout(legacy_source.parent / "other", "remote-v1")
     assert other["build"] != remote["build"]
     monkeypatch.setattr(workspace, "IDF_VERSION", "vOther")
-    assert workspace.layout(source, "remote-v1")["build"] != remote["build"]
+    assert workspace.layout(legacy_source, "remote-v1")["build"] != remote["build"]
 
 
-def test_legacy_packages_stay_in_place_and_are_never_used_for_the_other_target(source):
-    info = workspace.layout(source, "remote-v1")
+def test_legacy_packages_stay_in_place_and_are_never_used_for_the_other_target(legacy_source):
+    info = workspace.layout(legacy_source, "remote-v1")
     legacy = dict(info, artifacts=info["legacy_artifacts"], build=info["legacy_build"])
     save_package(legacy)
     assert workspace.existing_package(info)["artifacts"] == legacy["artifacts"]
     assert "旧目录" in workspace.package_summary(info)
-    ordinary = workspace.layout(source, "gallery-stock-v1")
+    ordinary = workspace.layout(legacy_source, "gallery-stock-v1")
     assert workspace.existing_package(ordinary) == ordinary
     assert not ordinary["artifacts"].exists()
     save_package(info)
@@ -101,9 +127,9 @@ def test_legacy_packages_stay_in_place_and_are_never_used_for_the_other_target(s
 
 
 def test_mismatched_package_is_rejected_before_a_port_is_touched(source, monkeypatch):
-    info = workspace.layout(source, "gallery-stock-v1")
+    info = workspace.layout(source)
     record = save_package(info)
-    record["layout_id"] = "remote-v1"
+    record["layout_id"] = "gallery-stock-v1"
     (info["artifacts"] / "manifest.json").write_text(json.dumps(record))
     monkeypatch.setattr(workspace, "check_port", lambda port: pytest.fail("must validate package first"))
     with pytest.raises(RuntimeError, match="固件类型"):
@@ -118,17 +144,16 @@ def test_branch_change_aborts_before_launching_a_child(source, devices, monkeypa
     assert not devices
 
 
-@pytest.mark.parametrize("target, inputs, expected_flag, advanced", [
-    ("gallery-stock-v1", ["", "y"], None, False),
-    ("remote-v1", ["", "y"], None, False),
-    ("remote-v1", ["", "1", "2", "y"], "--force-backup", True),
-    ("remote-v1", ["", "1", "3", "y"], "--skip-backup", True),
+@pytest.mark.parametrize("inputs, expected_flag", [
+    (["3", "", "y"], None),
+    (["8", "1", "", "1", "2", "y"], "--force-backup"),
+    (["8", "1", "", "1", "3", "y"], "--skip-backup"),
 ])
-def test_install_passes_the_chosen_backup_policy(source, devices, monkeypatch, target, inputs, expected_flag, advanced):
-    info = workspace.layout(source, target)
+def test_install_passes_the_chosen_backup_policy(source, devices, monkeypatch, inputs, expected_flag):
+    info = workspace.layout(source)
     save_package(info)
-    answers(monkeypatch, inputs)
-    workspace.device_workflow(info, "install", advanced=advanced)
+    answers(monkeypatch, [*inputs, "0"])
+    assert workspace.interactive(info) == 0
     calls = launcher_calls(devices)
     assert len(calls) == 1
     args, kwargs = calls[0]
@@ -148,20 +173,16 @@ def test_preflight_uses_read_only_command_even_in_migration_mode(source, devices
     assert "不擦写设备" in capsys.readouterr().out
 
 
-def test_missing_package_can_be_built_then_validated(source, devices, monkeypatch):
-    info = workspace.layout(source, "gallery-stock-v1")
-    def build(args, **kwargs):
-        assert str(args[1]) == "build"
-        devices.append((list(map(str, args)), kwargs))
-        save_package(info)
-    monkeypatch.setattr(workspace, "run", build)
-    answers(monkeypatch, ["y"])
-    assert workspace.prepare_package(info)["layout_id"] == info["target"]
-    assert len(launcher_calls(devices)) == 1
+def test_legacy_install_builds_missing_package_and_uses_default_backup(legacy_source, devices, monkeypatch):
+    info = workspace.layout(legacy_source, "gallery-stock-v1")
+    simulate_build(info, devices, monkeypatch)
+    answers(monkeypatch, ["y", "", "y"])
+    workspace.device_workflow(info, "install")
+    assert [args[1:] for args, _ in launcher_calls(devices)] == [["build"], ["install", "/dev/cu.fixture"]]
 
 
-def test_stale_package_cancellation_never_enumerates_ports(source, devices, monkeypatch):
-    info = workspace.layout(source, "gallery-stock-v1")
+def test_stale_package_cancellation_never_enumerates_ports(legacy_source, devices, monkeypatch):
+    info = workspace.layout(legacy_source, "gallery-stock-v1")
     save_package(info)
     monkeypatch.setattr(workspace, "fingerprint", lambda source: "changed-source")
     monkeypatch.setattr(workspace, "serial_ports", lambda: pytest.fail("must validate package first"))
@@ -186,18 +207,14 @@ def test_build_failure_returns_to_menu_without_entering_install(source, monkeypa
 
 def test_build_and_install_full_workflow(source, devices, monkeypatch, capsys):
     info = workspace.layout(source)
-    def child(args, **kwargs):
-        devices.append((list(map(str, args)), kwargs))
-        if args[1] == "build":
-            save_package(info)
-    monkeypatch.setattr(workspace, "run", child)
+    simulate_build(info, devices, monkeypatch)
     answers(monkeypatch, ["1", "", "y", "0"])
     assert workspace.interactive(info) == 0
     calls = launcher_calls(devices)
     assert [args[1] for args, _ in calls] == ["build", "install"]
     assert all(kwargs["env"]["HUELEAF_REMOTE"] == "1" for _, kwargs in calls)
     output = capsys.readouterr().out
-    assert "当前开发版本：HueLeaf 1.5.0" in output
+    assert "当前开发版本：HueLeaf 2.1.0-dev" in output
     for unwanted in ("选择固件版本", "普通相册版", "原厂固件", "选择设备操作方式", "\n备份策略\n"):
         assert unwanted not in output
 
@@ -233,22 +250,18 @@ def test_port_enumeration_filters_pseudo_ports_and_sorts_candidates(monkeypatch)
     assert workspace.serial_ports() == [("/dev/cu.usbmodem", "USB", True), ("/dev/cu.other", "USB", False)]
 
 
-def test_historical_source_uses_its_existing_configuration_without_a_selector(source, devices, monkeypatch):
-    project = source / "firmware/hueleaf-gallery"
+def test_historical_source_uses_its_existing_configuration_without_a_selector(legacy_source, devices, monkeypatch):
+    project = legacy_source / "firmware/hueleaf-gallery"
     (project / "sdkconfig.remote.defaults").unlink()
     answers(monkeypatch, ["2", "0"])
-    assert workspace.interactive(workspace.layout(source)) == 0
+    assert workspace.interactive(workspace.layout(legacy_source)) == 0
     assert launcher_calls(devices)[0][1]["env"]["HUELEAF_REMOTE"] == "0"
 
 
-def test_advanced_device_options_are_only_asked_for_explicitly(source, devices, monkeypatch):
-    info = workspace.layout(source)
-    save_package(info)
-    answers(monkeypatch, ["8", "1", "", "1", "2", "y", "0"])
-    assert workspace.interactive(info) == 0
-    args, kwargs = launcher_calls(devices)[0]
-    assert args[1:] == ["install", "/dev/cu.fixture", "--force-backup"]
-    assert "HUELEAF_MIGRATE_REPLACE_STOCK" not in kwargs["env"]
+def test_menu_runs_full_suite_unless_quick_selected(source, devices, monkeypatch):
+    answers(monkeypatch, ["6", "", "6", "1", "0"])
+    assert workspace.interactive(workspace.layout(source)) == 0
+    assert [args[1:] for args, _ in launcher_calls(devices)] == [["test"], ["test", "--quick"]]
 
 
 def test_noninteractive_default_is_status_and_explicit_menu_fails(source, monkeypatch, capsys):

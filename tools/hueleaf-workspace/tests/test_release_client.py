@@ -56,10 +56,12 @@ def github_server(pages=None, status=200, truncate=False):
         for release in page:
             for asset in release.get("assets", []):
                 asset["browser_download_url"] = base + "/asset.bin"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
-        yield ReleaseClient(api_root=base), seen, binary
+        client = ReleaseClient(api_root=base)
+        client.token = None  # Never forward the developer's environment token to a fixture.
+        yield client, seen, binary
     finally:
         server.shutdown()
         thread.join()
@@ -75,7 +77,8 @@ def release(tag="v2.0.0", prerelease=False):
 def test_lists_new_releases_and_prereleases_without_separate_channels():
     old = {"tag_name": "v1.4.0", "assets": [{"name": "hueleaf-gallery-1.4.0.zip"}]}
     draft = {**release("draft"), "draft": True}
-    with github_server([[release(), release("v2.1.0-rc1", True), old, draft]]) as (client, seen, _):
+    other = {"tag_name": "unrelated", "assets": [{"name": "app.bin"}]}
+    with github_server([[release("v2.1.0-rc1", True), release(), old, draft, other]]) as (client, seen, _):
         assert [r["tag_name"] for r in client.releases()] == ["v2.0.0", "v2.1.0-rc1"]
 
 
@@ -148,11 +151,11 @@ def test_tag_without_bin_has_clear_error():
 
 def test_multiple_binary_assets_are_selected_by_filename(tmp_path, monkeypatch):
     item = release()
-    item["assets"].append({"id": 99, "name": "another.bin"})
+    item["assets"].append({"id": 99, "name": "hueleaf-firmware-preview.bin"})
     monkeypatch.setattr("builtins.input", lambda _: "2")
     with github_server([[item]]) as (client, _, binary):
         path = resolve_source("v2.0.0", tmp_path, client)
-        assert path.name == "another.bin"
+        assert path.name == "hueleaf-firmware-preview.bin"
         assert path.read_bytes() == binary
 
 

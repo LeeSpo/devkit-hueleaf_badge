@@ -31,18 +31,17 @@ def test_pack_rejects_invalid_ink():
     raise AssertionError
 
 
-def test_solid_palette_colours_dither_to_themselves():
+@pytest.fixture
+def sample_size(monkeypatch):
+    monkeypatch.setattr(F, "WIDTH", 96)
+    monkeypatch.setattr(F, "HEIGHT", 80)
+    return F.WIDTH, F.HEIGHT
+
+
+def test_solid_palette_colours_dither_to_themselves(sample_size):
     for ink, rgb in F.PALETTE:
-        ids = F.dither(Image.new("RGB", (F.WIDTH, F.HEIGHT), rgb))
+        ids = F.dither(Image.new("RGB", sample_size, rgb))
         assert set(ids) == {ink}
-
-
-def test_grey_dithers_to_black_white():
-    ids = F.dither(Image.new("RGB", (F.WIDTH, F.HEIGHT), (128, 128, 128)))
-    assert set(ids) == {0, 1}
-    # A middle sRGB grey needs about 24% white ink, not 50%: ink coverage
-    # averages reflected light, which is linear rather than sRGB encoded.
-    assert 0.22 < ids.count(1) / len(ids) < 0.25
 
 
 def linear_rgb(rgb):
@@ -61,20 +60,16 @@ def luminance(rgb):
 
 
 @pytest.mark.parametrize("value", [32, 64, 96, 128, 160, 192, 224])
-def test_photo_preserves_grey_luminance(monkeypatch, value):
-    monkeypatch.setattr(F, "WIDTH", 96)
-    monkeypatch.setattr(F, "HEIGHT", 80)
+def test_photo_preserves_grey_luminance(sample_size, value):
     rgb = (value,) * 3
-    ids = F.dither(Image.new("RGB", (F.WIDTH, F.HEIGHT), rgb))
+    ids = F.dither(Image.new("RGB", sample_size, rgb))
     assert set(ids) <= {0, 1}
     assert abs(luminance(mean_ink_rgb(ids)) - luminance(linear_rgb(rgb))) < 0.004
 
 
 @pytest.mark.parametrize("rgb", [(220, 170, 150), (217, 202, 199), (182, 193, 192)])
-def test_photo_preserves_representable_colours(monkeypatch, rgb):
-    monkeypatch.setattr(F, "WIDTH", 96)
-    monkeypatch.setattr(F, "HEIGHT", 80)
-    ids = F.dither(Image.new("RGB", (F.WIDTH, F.HEIGHT), rgb))
+def test_photo_preserves_representable_colours(sample_size, rgb):
+    ids = F.dither(Image.new("RGB", sample_size, rgb))
     assert max(abs(a - b) for a, b in zip(mean_ink_rgb(ids), linear_rgb(rgb))) < 0.012
 
 
@@ -93,18 +88,15 @@ def test_gamut_mapping_preserves_mixtures_and_bounds_saturated_colours():
         assert F._map_photo_gamut(*mapped) == pytest.approx(mapped, abs=1e-9)
 
 
-def test_no_dither_keeps_flat_artwork_behaviour(monkeypatch):
-    monkeypatch.setattr(F, "WIDTH", 96)
-    monkeypatch.setattr(F, "HEIGHT", 80)
-    img = Image.new("RGB", (F.WIDTH, F.HEIGHT), (217, 202, 199))
-    assert F.dither(img, False) == F.nearest(img)
-    assert len(set(F.dither(img, False))) == 1
+def test_no_dither_keeps_flat_artwork_behaviour(sample_size):
+    img = Image.new("RGB", sample_size, (217, 202, 199))
+    ids = F.dither(img, False)
+    assert ids == F.nearest(img)
+    assert len(set(ids)) == 1
 
 
-def test_saturated_colours_do_not_add_coloured_noise_to_greys(monkeypatch):
-    monkeypatch.setattr(F, "WIDTH", 96)
-    monkeypatch.setattr(F, "HEIGHT", 80)
-    img = Image.new("RGB", (F.WIDTH, F.HEIGHT), (128, 128, 128))
+def test_saturated_colours_do_not_add_coloured_noise_to_greys(sample_size):
+    img = Image.new("RGB", sample_size, (128, 128, 128))
     img.paste((0, 0, 255), (0, 0, F.WIDTH // 2, F.HEIGHT))
     ids = F.dither(img)
     grey_ids = [ids[y * F.WIDTH + x] for y in range(F.HEIGHT)

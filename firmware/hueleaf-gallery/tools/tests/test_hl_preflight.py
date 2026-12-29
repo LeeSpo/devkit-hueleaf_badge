@@ -2,7 +2,6 @@ import hashlib
 import os
 import struct
 import sys
-import time
 
 import pytest
 
@@ -10,6 +9,7 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import hl_preflight as hp  # noqa: E402
 import remote_layout  # noqa: E402
+from backup_fixture import MAC, MAC_TEXT, write_backup  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 OFFICIAL = os.path.join(ROOT, "..", "..", "examples", "3.7einkDvb", "firmware", "3.7einkDvb_factory_0x0.bin")
@@ -122,7 +122,7 @@ class FakeDevice:
 
     def esptool(self, port, *args, capture=False):
         if args[0] == "read_mac":
-            return 0, "MAC: aa:bb:cc:dd:ee:ff\n"
+            return 0, f"MAC: {MAC_TEXT}\n"
         if args[0] == "read_flash":
             off, n, path = int(args[1], 16), int(args[2], 16), args[3]
             open(path, "wb").write(self.flash[off:off + n])
@@ -153,7 +153,7 @@ def run_check(tmp_path, monkeypatch, flash, *flags, reads=None):
 def test_check_stock_small_ok(tmp_path, monkeypatch):
     rc, dev = run_check(tmp_path, monkeypatch, flash_with(ptable(STOCK), make_image([0x100000])))
     assert rc == 0 and not dev.writes
-    backups = list(tmp_path.glob("hueleaf_backup_aabbccddeeff_*.bin"))
+    backups = list(tmp_path.glob(f"hueleaf_backup_{MAC}_*.bin"))
     assert len(backups) == 1 and backups[0].stat().st_size == hp.FLASH_SIZE
 
 
@@ -164,27 +164,18 @@ def test_check_stock_too_big_aborts(tmp_path, monkeypatch, capsys):
     assert "超过新 factory 分区上限" in capsys.readouterr().err
 
 
-def write_backup(tmp_path, name="hueleaf_backup_aabbccddeeff_20260101-000000_x.bin", sidecar=True, age_hours=1):
-    path = tmp_path / name
-    path.write_bytes(b"\0" * hp.FLASH_SIZE)
-    if sidecar:
-        (tmp_path / (name + ".sha256")).write_text(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + name + "\n")
-    old = time.time() - age_hours * 3600
-    os.utime(path, (old, old))
-    return path
-
-
-def test_check_ours_new_backup_still_checks_stock_size(tmp_path, monkeypatch, capsys):
+def test_legacy_corrupt_backup_is_replaced_and_stock_size_checked(tmp_path, monkeypatch, capsys):
+    write_backup(tmp_path, "backup", "corrupt")
     rc, _ = run_check(tmp_path, monkeypatch, flash_with(ptable(OURS), make_image([0x100000])))
     out = capsys.readouterr().out
     assert rc == 0 and "备份完成" in out and "原厂固件" in out
-    assert len(list(tmp_path.glob("hueleaf_backup_*.bin"))) == 1
-    assert len(list(tmp_path.glob("hueleaf_backup_*.bin.sha256"))) == 1
+    assert len(list(tmp_path.glob("hueleaf_backup_*.bin"))) == 2
+    assert len(list(tmp_path.glob("hueleaf_backup_*.bin.sha256"))) == 2
     assert not list(tmp_path.glob(".hl_*")) and not list(tmp_path.glob("*.part"))
 
 
 def test_check_ours_reuses_recent_verified_backup(tmp_path, monkeypatch, capsys):
-    old = write_backup(tmp_path)
+    old = write_backup(tmp_path, "backup")
     reads = []
     rc, dev = run_check(tmp_path, monkeypatch, flash_with(ptable(OURS), make_image([0x100000])), reads=reads)
     assert rc == 0 and "复用" in capsys.readouterr().out
@@ -192,30 +183,13 @@ def test_check_ours_reuses_recent_verified_backup(tmp_path, monkeypatch, capsys)
     assert reads == [(0x8000, hp.PTABLE_LEN)]          # only the partition table is read
 
 
-@pytest.mark.parametrize("variant", ["no-sidecar", "stale", "corrupt", "short"])
-def test_check_ours_does_not_reuse_unverified_or_old_backup(tmp_path, monkeypatch, variant):
-    if variant == "no-sidecar": write_backup(tmp_path, sidecar=False)
-    if variant == "stale": write_backup(tmp_path, age_hours=hp.BACKUP_REUSE_HOURS + 1)
-    if variant == "corrupt":
-        path = write_backup(tmp_path)
-        path.write_bytes(b"\1" + path.read_bytes()[1:])
-    if variant == "short":
-        path = write_backup(tmp_path)
-        path.write_bytes(b"\0" * 16)
-    rc, _ = run_check(tmp_path, monkeypatch, flash_with(ptable(OURS), make_image([0x100000])))
-    assert rc == 0 and len(list(tmp_path.glob("hueleaf_backup_*.bin"))) == 2
-
-
-def test_check_ignores_other_chip_backup(tmp_path, monkeypatch):
-    write_backup(tmp_path, name="hueleaf_backup_112233445566_20260101-000000_x.bin")
-    run_check(tmp_path, monkeypatch, flash_with(ptable(OURS), make_image([0x100000])))
-    assert len(list(tmp_path.glob("hueleaf_backup_aabbccddeeff_*.bin"))) == 1
-
-
-def test_check_force_backup_ignores_recent_backup(tmp_path, monkeypatch):
-    write_backup(tmp_path)
-    run_check(tmp_path, monkeypatch, flash_with(ptable(OURS), make_image([0x100000])), "--force-backup")
-    assert len(list(tmp_path.glob("hueleaf_backup_*.bin"))) == 2
+@pytest.mark.parametrize("case", ["other-chip", "force"])
+def test_legacy_backup_is_scoped_to_device_and_policy(tmp_path, monkeypatch, case):
+    write_backup(tmp_path, "backup", case)
+    flags = ["--force-backup"] if case == "force" else []
+    rc, _ = run_check(tmp_path, monkeypatch, flash_with(ptable(OURS), make_image([0x100000])), *flags)
+    assert rc == 0
+    assert len(list(tmp_path.glob(f"hueleaf_backup_{MAC}_*.bin"))) == (2 if case == "force" else 1)
 
 
 def test_check_skip_backup_reads_no_backup_when_layout_is_ours(tmp_path, monkeypatch):
@@ -226,7 +200,7 @@ def test_check_skip_backup_reads_no_backup_when_layout_is_ours(tmp_path, monkeyp
 
 
 def test_check_first_install_always_backs_up_even_with_recent_backup(tmp_path, monkeypatch):
-    write_backup(tmp_path)
+    write_backup(tmp_path, "backup")
     run_check(tmp_path, monkeypatch, flash_with(ptable(STOCK), make_image([0x100000])))
     assert len(list(tmp_path.glob("hueleaf_backup_*.bin"))) == 2
 
@@ -246,7 +220,7 @@ def test_check_garbage_app_aborts(tmp_path, monkeypatch):
 
 def test_check_read_failure_aborts(tmp_path, monkeypatch):
     def broken(port, *args, capture=False):
-        return (0, "MAC: aa:bb:cc:dd:ee:ff\n") if args[0] == "read_mac" else (1, "")
+        return (0, f"MAC: {MAC_TEXT}\n") if args[0] == "read_mac" else (1, "")
     monkeypatch.setattr(hp, "esptool", broken)
     (tmp_path / "pt.bin").write_bytes(ptable(OURS))
     with pytest.raises(SystemExit):

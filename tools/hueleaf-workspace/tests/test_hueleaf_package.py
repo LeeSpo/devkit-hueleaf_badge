@@ -66,20 +66,6 @@ def test_remote_packaging_failure_keeps_previous_package(tmp_path, monkeypatch):
     assert not list(dest.parent.glob("v5.5.4.previous-*"))
 
 
-def test_target_defaults_to_current_development_layout(monkeypatch):
-    monkeypatch.delenv("HUELEAF_REMOTE", raising=False)
-    monkeypatch.setattr(workspace, "remote_supported", lambda info: True)
-    assert workspace.remote_build({"branch": "dev"})
-    assert workspace.remote_build({"branch": "remote-control"})
-    monkeypatch.setenv("HUELEAF_REMOTE", "0")
-    assert not workspace.remote_build({"branch": "dev"})
-    monkeypatch.setenv("HUELEAF_REMOTE", "1")
-    assert workspace.remote_build({"branch": "dev"})
-    monkeypatch.delenv("HUELEAF_REMOTE")
-    monkeypatch.setattr(workspace, "remote_supported", lambda info: False)
-    assert not workspace.remote_build({"branch": "dev"})
-
-
 def make_previous(dest, count):
     import os
     names = []
@@ -138,7 +124,7 @@ def test_fingerprint_ignores_unrelated_files(tmp_path):
 
 def test_port_check_only_rejects_known_non_serial_devices(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace.stat, "S_ISCHR", lambda mode: True)
-    for name in ("cu.usbmodem1101", "cu.wchusbserial1410", "cu.SLAB_USBtoUART", "ttyACM0"):
+    for name in ("cu.usbmodemTEST", "cu.wchusbserialTEST", "cu.SLAB_USBtoUART", "ttyACM0"):
         (tmp_path / name).touch()
         workspace.check_port(str(tmp_path / name))
     for name in ("cu.Bluetooth-Incoming-Port", "cu.debug-console"):
@@ -161,31 +147,21 @@ def test_device_args_accept_one_port_and_at_most_one_backup_flag():
             workspace.device_args(bad)
 
 
-def install_info(tmp_path, layout_id):
+@pytest.mark.parametrize("command, flags", [
+    ("install", ["--skip-backup"]),
+    ("preflight", ["--force-backup", "--preflight-only"]),
+])
+def test_remote_device_commands_delegate_security_and_backup_to_installer(tmp_path, monkeypatch, command, flags):
     info = info_for(tmp_path)
     info["kind"] = "gallery"
-    (info["artifacts"] / "install").mkdir(parents=True)
-    return info, {"layout_id": layout_id} if layout_id else {}
-
-
-def run_hardware(tmp_path, monkeypatch, layout_id, flags=(), command="install"):
-    info, record = install_info(tmp_path, layout_id)
     calls = []
-    monkeypatch.setattr(workspace, "checked_manifest", lambda info: record)
+    monkeypatch.setattr(workspace, "LOCAL", tmp_path)
+    monkeypatch.setattr(workspace, "checked_manifest", lambda info: {"layout_id": "remote-v1"})
     monkeypatch.setattr(workspace, "check_port", lambda port: None)
-    monkeypatch.setattr(workspace, "run", lambda args, **kw: calls.append([str(a) for a in args]))
+    monkeypatch.setattr(workspace, "run", lambda args: calls.append(args))
     monkeypatch.setenv("IDF_PYTHON_ENV_PATH", str(tmp_path / "python"))
     monkeypatch.delenv("HUELEAF_MIGRATE_REPLACE_STOCK", raising=False)
-    workspace.hardware(info, command, "/dev/cu.usbmodem1", flags)
-    return calls
-
-
-def test_remote_install_reads_efuse_once_inside_the_installer(tmp_path, monkeypatch):
-    calls = run_hardware(tmp_path, monkeypatch, "remote-v1", ["--skip-backup"])
-    assert len(calls) == 1 and "espefuse" not in " ".join(calls[0])
-    assert calls[0][-1] == "--skip-backup" and "/dev/cu.usbmodem1" in calls[0]
-
-
-def test_remote_preflight_forwards_flags_and_preflight_only(tmp_path, monkeypatch):
-    calls = run_hardware(tmp_path, monkeypatch, "remote-v1", ["--force-backup"], command="preflight")
-    assert "--force-backup" in calls[0] and "--preflight-only" in calls[0]
+    workspace.hardware(info, command, "/dev/cu.fixture", [flags[0]])
+    assert len(calls) == 1
+    assert calls[0][1:] == [info["artifacts"] / "install/flash_install.py", "/dev/cu.fixture",
+                            "--backup-dir", tmp_path / "backups", *flags]

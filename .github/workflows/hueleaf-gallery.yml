@@ -74,14 +74,19 @@ jobs:
           import os, pathlib, sys
           sys.path.insert(0, 'tools/hueleaf-workspace')
           from firmware_image import Firmware
+          from package_release import release_notes
           assets = sorted(pathlib.Path('release-assets').iterdir())
           bins = [p for p in assets if p.suffix == '.bin']
           assert len(assets) == 2 and len(bins) == 1
           assert pathlib.Path('release-assets/hueleaf-installer.zip').is_file()
-          version = Firmware.read(bins[0]).metadata['firmware_version']
+          metadata = Firmware.read(bins[0]).metadata
+          version = metadata['firmware_version']
           assert os.environ['GITHUB_REF_NAME'].removeprefix('v') == version, 'Tag and firmware version differ'
+          assert bins[0].name == f'hueleaf-firmware-{version}.bin'
+          assert metadata['commit'] == os.environ['GITHUB_SHA'], 'Wrong build commit'
+          pathlib.Path('release-body.md').write_text(release_notes(version, metadata['commit']), encoding='utf-8')
           PY
           flags=()
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "HueLeaf $GITHUB_REF_NAME" \
-            --generate-notes "${flags[@]}" release-assets/hueleaf-installer.zip release-assets/*.bin
+            --notes-file release-body.md --generate-notes "${flags[@]}" release-assets/hueleaf-installer.zip release-assets/*.bin

@@ -402,15 +402,17 @@ def host_command(info, command, args):
     run([HOST_PYTHON, script, *(["--ports"] if command == "ports" else []), *args])
 
 
-def tests(info):
+def tests(info, *, quick=False):
     source = info["source"]
     tests = [p for p in (source / "tools/hueleaf-push/tests", source / "tools/hueleaf-workspace/tests",
                          info["project"] / "tools/tests") if p.is_dir()]
     if tests:
-        run([HOST_PYTHON, "-m", "pytest", "-q", "-o", "cache_dir=" + str(LOCAL / "cache/pytest"), *tests], cwd=source)
+        selection = ["-m", "not fine_frame"] if quick else []
+        run([HOST_PYTHON, "-m", "pytest", "-q", "-o", "cache_dir=" + str(LOCAL / "cache/pytest"),
+             *selection, *tests], cwd=source)
     c_runner = info["project"] / "test_host/run.sh"
     if c_runner.exists():
-        run([c_runner], cwd=source)
+        run([c_runner, "--quick"] if quick else [c_runner], cwd=source)
     info = existing_package(info)
     if (info["artifacts"] / "manifest.json").exists():
         try:
@@ -627,8 +629,11 @@ def interactive(info):
                 print("\n编译打包完成：", info["artifacts"])
             if action in ("1", "3", "4"):
                 device_workflow(info, "preflight" if action == "4" else "install")
-            elif action in ("5", "6"):
-                menu_command(info, "gui" if action == "5" else "test")
+            elif action == "5":
+                menu_command(info, "gui")
+            elif action == "6":
+                mode = choose("主机测试", [("1", "快速测试"), ("2", "完整测试（发布前）")], default="2")
+                menu_command(info, "test", ["--quick"] if mode == "1" else [])
             elif action == "7":
                 show_status(info)
             elif action == "8":
@@ -663,7 +668,9 @@ def main(argv=None):
     elif args.command == "build":
         build(info)
     elif args.command == "test":
-        tests(info)
+        if remaining not in ([], ["--quick"]):
+            parser.error("用法：test [--quick]")
+        tests(info, quick=bool(remaining))
     elif args.command in ("ports", "gui", "push"):
         host_command(info, args.command, remaining)
     else:

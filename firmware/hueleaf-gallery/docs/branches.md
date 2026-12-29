@@ -56,8 +56,10 @@ git switch dev
 
 ## 开发与发布
 
+发布前在 [更新记录](release-notes.md) 中用 `# HueLeaf v2 · 版本号` 单独起一节，版本号与 `main/version.h` 一致，包含预发布后缀。用普通语言列出用户可见变化、兼容条件、已知限制和本标签的实板验证范围。不得复用其他构建的验收结论。工作流只摘录精确匹配的章节，并追加安装、备份、来源和 GitHub 变更摘要。没有匹配章节时会明确提示缺少该版本记录。
+
 1. 日常提交推到 `dev`。较大的独立改动可使用短期 `feat/*` 或 `fix/*` 分支，合入后删除。
-2. 在干净的检出目录使用 `tools/hueleaf-workspace/hueleaf-local.sh test` 和 `build`。确认 GitHub Actions 的 `host-tool`、`remote-firmware` 通过。涉及 Android 时也检查 Android 工作流。
+2. 在干净的检出目录用 `tools/hueleaf-workspace/hueleaf-local.sh build` 构建，再用同一入口运行完整的 `test`。日常开发可用 `test --quick`。确认 GitHub Actions 的 `host-tool`、`remote-firmware` 通过。涉及 Android 时也检查 Android 工作流。
 3. 在 `dev` 准备发布版本，更新 `main/version.h` 和发布说明。需要候选包时使用匹配的版本和标签，例如 `2.1.0-rc1` 与 `v2.1.0-rc1`。推送固件标签会触发发布，含连字符的标签会标为预发布。
 4. 用工作区启动器预检、备份并验证待发布提交，记录源码 SHA、构建产物、板卡标识和结果。两板分别设置 `mono_fast=1` 和 `mono_fast=0` 并重启，覆盖局刷与全刷、按键唤醒、USB 传图、BLE 遥控和 TF 升级。设置会保存在 NVS，删除配置行不会恢复默认。
 5. 验收通过后将已验证的正式版提交合入 `main`。确认对应构建和检查通过，再在该提交打正式标签（例如 `v2.1.0`）。标签去掉 `v` 后必须与固件版本完全一致。将 `main` 的变更同步回 `dev`，再开始下一开发版本。

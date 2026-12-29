@@ -1,4 +1,5 @@
 """Exercise the complete write plan and public entry without opening a serial port."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -12,14 +13,18 @@ import pytest
 
 from firmware_image import Firmware, MAGIC, STOCK_ENTRIES, build_image, ota0_data, parse_table
 from installer import install, plan_install
-from package_release import HERE, TOOLS, installer_zip, package_release
+from package_release import HERE, TOOLS, installer_zip, package_release, release_notes
 from support import remote_layout
 
 
-def app_image(remote=True):
-    data = bytearray(192)
+def app_image(remote=True, *, boot=False, size=192):
+    data = bytearray(size)
     data[0:2] = bytes((0xE9, 1))
-    struct.pack_into("<II", data, 24, 0x40000000, 144)
+    data[12] = 0x17
+    struct.pack_into("<II", data, 24, 0x40000000, size - 48)
+    if boot:
+        return bytes(data)
+    data[32:36] = b"\x32\x54\xcd\xab"
     name = b"hueleaf_remote_v1" if remote else b"hueleaf_gallery"
     data[80:80 + len(name)] = name
     return bytes(data)
@@ -46,7 +51,7 @@ def build_dir(tmp_path, remote=True):
     build = tmp_path / "build"
     (build / "bootloader").mkdir(parents=True)
     (build / "partition_table").mkdir()
-    (build / "bootloader/bootloader.bin").write_bytes(app_image(remote))
+    (build / "bootloader/bootloader.bin").write_bytes(app_image(remote, boot=True))
     (build / "partition_table/partition-table.bin").write_bytes(partition_table(remote))
     (build / "hueleaf_gallery.bin").write_bytes(app_image(remote))
     return build
@@ -85,14 +90,97 @@ def test_ordinary_update_refuses_reverse_layout_change(tmp_path):
 
 
 @pytest.mark.parametrize("remote,offset", [(True, 0x20000), (False, 0x190000)])
-def test_arbitrary_plain_bin_uses_device_application_address(tmp_path, remote, offset):
+def test_explicit_app_update_uses_matching_partition_only(tmp_path, remote, offset):
     path = tmp_path / "user-selected.bin"
-    path.write_bytes(b"user takes responsibility for this file")
-    firmware = Firmware.read(path)
+    path.write_bytes(app_image(remote))
+    with pytest.raises(ValueError, match="完整安装"):
+        Firmware.read(path)
+    firmware = Firmware.read(path, app_only=True)
+    with pytest.raises(ValueError, match="分区布局"):
+        plan_install(firmware, snapshot(not remote))
     payloads, migrate = plan_install(firmware, snapshot(remote))
     assert payloads[-1] == (offset, path.read_bytes())
     assert payloads[0][1] == ota0_data()
     assert not migrate
+
+
+@pytest.mark.parametrize("app_only", [False, True])
+def test_wrong_bin_never_opens_a_device_even_with_yes(tmp_path, app_only):
+    path = tmp_path / "user.bin"
+    for data in (b"", bytes(172800), snapshot(), app_image(boot=True), app_image()[:-1]):
+        path.write_bytes(data)
+        with pytest.raises(ValueError):
+            install(path, tmp_path, "COM5", yes=True, app_only=app_only,
+                    device_factory=lambda port: pytest.fail("invalid image reached device"))
+
+
+def test_app_chip_identity_size_and_digest(tmp_path):
+    path = tmp_path / "app.bin"
+    for field in (12, 32, 80):
+        data = bytearray(app_image())
+        data[field] ^= 1
+        path.write_bytes(data)
+        with pytest.raises(ValueError):
+            Firmware.read(path, app_only=True)
+    data = bytearray(app_image())
+    data[23] = 1
+    data.extend(hashlib.sha256(data).digest())
+    path.write_bytes(data)
+    assert not Firmware.read(path, app_only=True).complete
+    data[132] ^= 1
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="SHA-256"):
+        Firmware.read(path, app_only=True)
+    path.write_bytes(app_image(size=0x1F0010))
+    with pytest.raises(ValueError, match="超出"):
+        plan_install(Firmware.read(path, app_only=True), snapshot())
+
+
+def test_merged_bin_must_match_content_and_selected_mode(tmp_path):
+    path = firmware_file(tmp_path)
+    with pytest.raises(ValueError, match="去掉"):
+        Firmware.read(path, app_only=True)
+    original = path.read_bytes()
+    for field in (0x2000, 0x10000, 0x20000 + 12, 0x20000 + 80):
+        data = bytearray(original)
+        data[field] ^= 1
+        path.write_bytes(data)
+        with pytest.raises(ValueError):
+            Firmware.read(path)
+
+
+def test_app_only_cli_needs_local_file_and_preserves_preflight(monkeypatch, tmp_path):
+    import hueleaf
+    import installer
+    path = tmp_path / "app.bin"
+    path.write_bytes(app_image())
+    calls = []
+    monkeypatch.setattr(installer, "install", lambda *a, **kw: calls.append((a, kw)))
+    monkeypatch.setattr(hueleaf, "resolve_source", lambda *a: pytest.fail("must be local"))
+    with pytest.raises(ValueError, match="本地"):
+        hueleaf.main(["install", "--app-only", "v2.0.0"])
+    hueleaf.main(["preflight", str(path), "--app-only"])
+    assert calls == [((path.resolve(), hueleaf.data_root() / "backups", None, False),
+                      {"preflight_only": True, "app_only": True})]
+
+
+def test_special_or_corrupt_partitions_never_plan_writes(tmp_path):
+    firmware = Firmware.read(firmware_file(tmp_path))
+    invalid = bytearray(snapshot())
+    invalid[0x8000] ^= 1
+    with pytest.raises(ValueError, match="分区表损坏"):
+        plan_install(firmware, invalid)
+    flagged = bytearray(snapshot())
+    flagged[0x8000 + 28] = 1
+    with pytest.raises(ValueError, match="特殊标志"):
+        plan_install(firmware, flagged)
+
+
+def test_malformed_install_metadata_is_not_treated_as_an_app(tmp_path):
+    path = firmware_file(tmp_path)
+    path.write_bytes(b"{" + struct.pack("<I", 1) + MAGIC)
+    with pytest.raises(ValueError, match="安装信息损坏"):
+        Firmware.read(path)
 
 
 def test_invalid_footer_offsets_are_not_written(tmp_path):
@@ -168,6 +256,12 @@ def test_standalone_zip_runs_from_arbitrary_directory_without_source(tmp_path):
         names = zipped.namelist()
         assert "hueleaf-installer/gui/web/app.js" in names
         assert "hueleaf-installer/_hl_preflight.py" in names
+        guide = zipped.read("hueleaf-installer/README.md").decode()
+        assert "备份在哪里" in guide and "源码开发" not in guide
+        gui_guide = zipped.read("hueleaf-installer/gui/README.md").decode()
+        assert "结束传图" in gui_guide and "](../../" not in gui_guide
+        assert "HueLeaf.command" not in gui_guide
+        assert "setup-dev.sh" not in gui_guide and "TF 卡" in gui_guide
         assert not any("__pycache__" in name or "/tests/" in name for name in names)
         zipped.extractall(tmp_path / "unpacked with spaces")
     tool = tmp_path / "unpacked with spaces/hueleaf-installer"
@@ -177,6 +271,13 @@ def test_standalone_zip_runs_from_arbitrary_directory_without_source(tmp_path):
                          env=env, text=True, capture_output=True)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "独立安装工具" in run.stdout
+    run = subprocess.run([sys.executable, str(tool / "hueleaf.py"), "menu"], cwd=tmp_path,
+                         env=env, input="3\n0\n", text=True, capture_output=True, timeout=10)
+    assert run.returncode == 0 and "编译当前源码" not in run.stdout
+    assert "默认备份" in run.stdout and "独立安装工具" in run.stdout
+    run = subprocess.run([sys.executable, str(tool / "hueleaf.py"), "--help"], cwd=tmp_path,
+                         env=env, text=True, capture_output=True)
+    assert run.returncode == 0 and "install" in run.stdout and "build" not in run.stdout
     # Exercise GUI startup from the extracted ZIP, without launching a browser or probing USB.
     code = """
 import sys
@@ -226,6 +327,17 @@ def test_menu_eof_exits_instead_of_looping(monkeypatch):
         raise EOFError
     monkeypatch.setattr("builtins.input", eof)
     assert hueleaf.main(["menu"]) == 0
+
+
+def test_public_notes_use_only_the_exact_version_and_commit():
+    commit = "a" * 40
+    notes = release_notes("2.0.0", commit)
+    assert "v2.0.0 不支持无卡" in notes
+    assert "hueleaf-firmware-2.0.0.bin" in notes and "hueleaf-installer.zip" in notes
+    assert f"/blob/{commit}/" in notes
+    assert "1.5.0" not in notes and "--app-only" not in notes and "v1 历史记录" not in notes
+    other = release_notes("2.0.0-rc9", commit)
+    assert "本标签未提供" in other and "v2.0.0 不支持无卡" not in other
 
 
 def test_release_packager_outputs_two_assets_and_refuses_stale_build(tmp_path):

@@ -44,6 +44,7 @@ def test_search_decreases_independently_computed_error_and_is_repeatable():
     assert energies[-1] == pytest.approx(_energy(target, palette, ids, w, h, kernel), abs=1e-10)
 
 
+@pytest.mark.fine_frame
 def test_fine_mixed_color_and_gray_frame_preserves_neutral_regions():
     img = Image.new("RGB", (F.WIDTH, F.HEIGHT), (128, 128, 128))
     draw = ImageDraw.Draw(img)

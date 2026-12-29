@@ -1,4 +1,5 @@
 import csv
+import hashlib
 from pathlib import Path
 import sys
 import pytest
@@ -6,7 +7,7 @@ import pytest
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 import remote_layout as R
-import hl_preflight as H
+from backup_fixture import MAC, write_backup
 
 
 def test_full_flash_layout_alignment_no_factory():
@@ -53,12 +54,9 @@ def test_reject_unknown_overlapping_or_encrypted_migration():
     assert not R.matches(table[:-1])
 
 
-MAC = "14c19f9aef74"
-
-
 class RemoteDevice:
     """Fake device for install_remote(): records security/backup/erase/write order."""
-    def __init__(self, monkeypatch, tmp_path, same, mac=MAC):
+    def __init__(self, monkeypatch, same):
         import flash_install as F
         self.F, self.events, self.reads = F, [], []
         table = [(*e, 0) for e in R.ENTRIES]
@@ -66,7 +64,7 @@ class RemoteDevice:
             table = table[:2] + [("factory", 0, 0, 0x10000, 0x3F0000, 0)]
         self.image = bytearray(b"\xff" * 0x400000)
         self.image[0x9000:0x10000] = b"N" * 0x7000
-        monkeypatch.setattr(F.hl_preflight, "check_security", lambda *a: self.events.append("security") or mac)
+        monkeypatch.setattr(F.hl_preflight, "check_security", lambda *a: self.events.append("security") or MAC)
         monkeypatch.setattr(F.hl_preflight, "parse_ptable", lambda _: table)
         monkeypatch.setattr(F.hl_preflight, "read_region", self.read)
         monkeypatch.setattr(F.hl_preflight, "esptool", self.erase)
@@ -100,24 +98,11 @@ class RemoteDevice:
         return self.F.install_remote(args, str(tmp_path))
 
 
-def recent_backup(tmp_path, mac=MAC, age_hours=1):
-    import hashlib
-    import os
-    import time
-    path = tmp_path / f"hueleaf_remote_{mac}_20260101-000000_x.bin"
-    path.write_bytes(b"\0" * 0x400000)
-    (tmp_path / (path.name + ".sha256")).write_text(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name + "\n")
-    old = time.time() - age_hours * 3600
-    os.utime(path, (old, old))
-    return path
-
-
 @pytest.mark.parametrize("same,migrate,preflight,expected_erases", [
     (False, True, False, 1), (False, False, False, 0),
     (True, False, False, 0), (True, True, False, 1), (False, True, True, 0)])
 def test_migration_backup_precedes_erase_and_nvs_preserved(tmp_path, monkeypatch, same, migrate, preflight, expected_erases):
-    import hashlib
-    dev = RemoteDevice(monkeypatch, tmp_path, same)
+    dev = RemoteDevice(monkeypatch, same)
     if not same and not migrate:
         with pytest.raises(ValueError):
             dev.install(tmp_path, migrate, preflight)
@@ -135,28 +120,25 @@ def test_migration_backup_precedes_erase_and_nvs_preserved(tmp_path, monkeypatch
 
 
 def test_routine_update_reuses_recent_backup_and_reads_only_the_ptable(tmp_path, monkeypatch, capsys):
-    old = recent_backup(tmp_path)
-    dev = RemoteDevice(monkeypatch, tmp_path, same=True)
+    old = write_backup(tmp_path, "remote")
+    dev = RemoteDevice(monkeypatch, same=True)
     assert dev.install(tmp_path) == 0
     assert dev.events == ["security", "write"] and dev.reads == [(0x8000, 0x1000)]
     assert list(tmp_path.glob("*.bin")) == [old] and "复用" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("case", ["stale", "other-chip", "no-sidecar", "force"])
+# Both installers use find_recent_backup. Exercise the full rejection matrix on v2.
+@pytest.mark.parametrize("case", ["stale", "other-chip", "no-sidecar", "corrupt", "short", "force"])
 def test_routine_update_takes_new_backup_when_reuse_is_not_safe(tmp_path, monkeypatch, case):
-    if case == "stale": recent_backup(tmp_path, age_hours=25)
-    if case == "other-chip": recent_backup(tmp_path, mac="112233445566")
-    if case == "no-sidecar":
-        recent_backup(tmp_path).with_name(f"hueleaf_remote_{MAC}_20260101-000000_x.bin.sha256").unlink()
-    if case == "force": recent_backup(tmp_path)
-    dev = RemoteDevice(monkeypatch, tmp_path, same=True)
+    write_backup(tmp_path, "remote", case)
+    dev = RemoteDevice(monkeypatch, same=True)
     assert dev.install(tmp_path, force=case == "force") == 0
     assert dev.events == ["security", "backup", "write"]
     assert len(list(tmp_path.glob(f"hueleaf_remote_{MAC}_*.bin"))) == (2 if case != "other-chip" else 1)
 
 
 def test_skip_backup_only_reads_the_ptable_on_routine_update(tmp_path, monkeypatch):
-    dev = RemoteDevice(monkeypatch, tmp_path, same=True)
+    dev = RemoteDevice(monkeypatch, same=True)
     assert dev.install(tmp_path, skip=True) == 0
     assert dev.events == ["security", "write"] and dev.reads == [(0x8000, 0x1000)]
     assert not list(tmp_path.glob("*.bin"))
@@ -164,7 +146,7 @@ def test_skip_backup_only_reads_the_ptable_on_routine_update(tmp_path, monkeypat
 
 @pytest.mark.parametrize("same,migrate", [(False, True), (False, False), (True, True)])
 def test_skip_backup_refused_when_app_area_would_be_erased(tmp_path, monkeypatch, same, migrate):
-    dev = RemoteDevice(monkeypatch, tmp_path, same)
+    dev = RemoteDevice(monkeypatch, same)
     with pytest.raises(ValueError, match="必须先整片备份"):
         dev.install(tmp_path, migrate=migrate, skip=True)
     assert dev.events == ["security"]
@@ -172,7 +154,7 @@ def test_skip_backup_refused_when_app_area_would_be_erased(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("same,migrate", [(False, True), (True, True)])
 def test_migration_never_reuses_an_old_backup(tmp_path, monkeypatch, same, migrate):
-    recent_backup(tmp_path)
-    dev = RemoteDevice(monkeypatch, tmp_path, same)
+    write_backup(tmp_path, "remote")
+    dev = RemoteDevice(monkeypatch, same)
     assert dev.install(tmp_path, migrate=migrate) == 0
     assert dev.events[:2] == ["security", "backup"]

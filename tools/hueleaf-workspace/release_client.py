@@ -13,7 +13,8 @@ REPOSITORY = "LeeSpo/devkit-hueleaf_badge"
 
 
 def firmware_assets(release):
-    return [asset for asset in release.get("assets", []) if asset.get("name", "").lower().endswith(".bin")]
+    return [asset for asset in release.get("assets", [])
+            if re.fullmatch(r"hueleaf-firmware-[A-Za-z0-9][A-Za-z0-9._-]*\.bin", asset.get("name", ""))]
 
 
 class ReleaseClient:
@@ -45,7 +46,7 @@ class ReleaseClient:
             batch = self.json(f"{self.base}?per_page=100&page={page}")
             result.extend(release for release in batch if not release.get("draft") and firmware_assets(release))
             if len(batch) < 100:
-                return result
+                return sorted(result, key=lambda release: bool(release.get("prerelease")))
             page += 1
 
     def release(self, tag):

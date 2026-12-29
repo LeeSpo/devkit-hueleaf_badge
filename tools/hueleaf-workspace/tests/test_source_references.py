@@ -43,4 +43,8 @@ def test_local_markdown_links_resolve_to_tracked_files():
 
 
 def test_local_workspace_data_is_untracked():
-    assert not tracked("local/"), "Do not commit local builds, artifacts or backups"
+    private = tracked("local/", "backups/", ".agents/", "*.kicad_*", "*.bin.sha256",
+                      ":(glob)**/hueleaf_backup_*.bin", ":(glob)**/hueleaf_remote_*.bin",
+                      ":(glob)**/hueleaf_efuse_*.json", ":(glob)**/hueleaf_[0-9a-f]*_*.bin",
+                      ":(glob)**/hueleaf_unknown_*.bin")
+    assert len(private) == 0, "Keep device backups and private workspace files out of the repository"

@@ -396,12 +396,12 @@ def main(argv=None):
     ap.add_argument("--prev", action="store_true")
     ap.add_argument("--strip", choices=["on", "off"])
     ap.add_argument("--set-time", action="store_true", help="set device RTC to this PC's local time")
-    ap.add_argument("--firmware", metavar="APP.bin", help="upload app to TF update/firmware.bin and reboot")
+    ap.add_argument("--firmware", metavar="APP.bin", help="stage a matching standalone app on TF and reboot (no release installer BINs)")
     ap.add_argument("--order", nargs="*", metavar="NAME",
                     help="set display order (writes img/index.txt); no names = alphabetical")
     ap.add_argument("--ports", action="store_true", help="list serial ports and exit")
     ap.add_argument("--gui", action="store_true", help="open the desktop GUI in your browser")
-    ap.add_argument("--stock", action="store_true", help="reboot once into the stock firmware")
+    ap.add_argument("--stock", action="store_true", help="legacy v1 only: reboot once into the stock firmware")
     a = ap.parse_args(argv)
     F.CHROMA_W = a.chroma
     style = a.mode or ("illustration" if a.no_dither else "photo")
@@ -422,6 +422,11 @@ def main(argv=None):
             open(a.save_bin, "wb").write(fr)
             print(f"frame -> {a.save_bin} ({len(fr)} bytes)")
         return 0
+    if a.firmware:
+        with open(a.firmware, "rb") as file:
+            blob = file.read()
+        if blob[:1] != b"\xe9" or blob[32:36] != b"\x32\x54\xcd\xab":
+            sys.exit("TF 升级需要独立应用镜像。请用 USB 安装器安装 Release 的完整 BIN。")
     a.port = a.port or auto_port()
     if not a.port:
         ap.error("no HueLeaf found; pass --port (or set HUELEAF_PORT); see --ports")
@@ -451,9 +456,6 @@ def main(argv=None):
             if not a.no_show:
                 d.ok("SHOW", name.encode())
     if a.firmware:
-        blob = open(a.firmware, "rb").read()
-        if blob[0] != 0xE9:
-            sys.exit("not an ESP app image")
         d.upload(1, "firmware.bin", blob)
         d.ok("REBOOT")
         print("firmware staged; device rebooting to apply")

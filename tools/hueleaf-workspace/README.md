@@ -1,121 +1,81 @@
-# HueLeaf 安装与工作区工具
+# HueLeaf Base 安装与传图
 
-选择 GitHub Release 标签或本地 BIN，选择设备，备份并安装。安装时无需 Git、ESP-IDF、编译器或手工填写刷写地址。
+适用于 OSPTEK 原厂 Base（ESP32-C5，3.7 英寸六色屏）。[固件下载](https://github.com/LeeSpo/devkit-hueleaf_badge/releases) · [相册使用说明](https://github.com/LeeSpo/devkit-hueleaf_badge#readme) · [恢复指南](https://github.com/LeeSpo/devkit-hueleaf_badge/blob/main/firmware/hueleaf-gallery/docs/flash-layout.md)
 
-当前固件主要维护 v2 蓝牙遥控版本。安装工具全面支持固件整片自动备份、分区自动识别与一键烧录升级（历史分支与归档见[版本政策](../../firmware/hueleaf-gallery/docs/branches.md)）。
+## 初次使用
 
-## 下载和运行
+准备 **Python 3.12.x**、USB 数据线和 FAT32 格式的 TF 卡。首次运行需要联网安装依赖。日常安装无需 Git、ESP-IDF 或编译器。
 
-从采用新发布格式的 Release 下载两个附件：
+1. 在 Releases 选择正式的 HueLeaf v2.x，解压 `hueleaf-installer.zip`。它包含安装器、传图界面和命令行工具。
+2. Windows 双击 `install.bat`，macOS 双击 `install.command`，Linux 在解压目录运行 `bash hueleaf.sh`。
+3. 接好相框，选「安装固件」。输入列表序号、标签（如 `v2.0.0`）或本地 `hueleaf-firmware-版本.bin` 路径。安装器可下载固件。访问 GitHub 不便时可先手动下载。列表会优先显示正式版本，标有「预发布」的版本供测试使用。
+4. 核对串口。工具先检查设备并保存 4 MiB 整片备份，再请求确认。首次从原厂或 v1 迁移会替换原厂应用区。保存这台相框的首次备份和同名 `.sha256`，写入时不要断开连接。同布局更新保留蓝牙绑定区。
+5. 安装完成后选「打开传图 GUI」，首次使用会补齐图片转换依赖。浏览器打开本机页面后，选择相框，在「传图片」中拖入照片，点「发送到相框」。完成后点「结束传图」，在「图库与轮播」里点「显示」。
 
-```text
-hueleaf-installer.zip
-hueleaf-firmware-版本.bin
-```
+## 备份在哪里
 
-安装工具通常只需下载一次；也可以只下载工具，让它按标签下载固件。旧 Release 保持原样，本工具的 Release 列表只显示带 BIN 附件的新版本。
+菜单选「查看状态和备份位置」，也可以运行 `status`。以安装时打印的实际路径为准。独立安装包将备份存入下表目录的 `backups` 子目录，下载文件在 `downloads`，Python 环境在 `venvs`。
 
-安装 Python **3.12**，解压 `hueleaf-installer.zip`：
+| 系统 | 默认数据目录 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\HueLeaf` |
+| macOS | `~/Library/Application Support/HueLeaf` |
+| Linux | `$XDG_DATA_HOME/hueleaf` 或 `~/.local/share/hueleaf` |
 
-- Windows：双击 `install.bat`。
-- macOS：双击 `install.command`，或运行 `bash hueleaf.sh`。
-- Linux：运行 `bash hueleaf.sh`。
-
-首次运行自动在数据目录建立虚拟环境并安装 `esptool==4.13.0` 和 pyserial。需要联网下载这些 Python 依赖；后续可以离线选择本地 BIN 安装。可用 `HUELEAF_PYTHON` 指定 Python 3.12。
-
-选择“安装固件”，直接输入列表序号、Release 标签或本地 BIN 路径。正式版和预发布在同一列表，不需要选择版本通道或分区布局。GitHub 不可达时仍可输入本地路径。
-
-公开发布默认匿名查询。遇到 GitHub API 限流，可选设置 `GH_TOKEN` 或 `GITHUB_TOKEN`；令牌仅用于 API，不写入文件，也不附加到固件下载请求。
+`HUELEAF_DATA_DIR` 可覆盖数据目录，`--backup-dir` 可单独指定备份位置。备份可能包含本机配置和配对信息，请勿公开。
 
 ## 命令行
 
-通过启动器会自动准备运行环境：
+在解压目录执行。Windows 将 `bash hueleaf.sh` 换为 `install.bat`，端口换成实际值。版本号只作示例。
 
 ```sh
-bash hueleaf.sh releases
-bash hueleaf.sh install
-bash hueleaf.sh install v2.0.0
-bash hueleaf.sh install "/path/with spaces/hueleaf-firmware-2.0.0.bin" --port /dev/cu.usbmodemXXXX
-bash hueleaf.sh preflight ./hueleaf-firmware-2.0.0.bin --port COM5
-bash hueleaf.sh gui
 bash hueleaf.sh status
+bash hueleaf.sh releases
+bash hueleaf.sh preflight ./hueleaf-firmware-2.0.0.bin --port COM5
+bash hueleaf.sh install v2.0.0
+bash hueleaf.sh gui
 ```
 
-上面的版本号仅示范用法，实际以发布列表为准。Windows 可将 `bash hueleaf.sh` 换为 `install.bat`。
+`preflight` 只检查并备份，不擦写设备。`install` 每次也会备份。`--yes` 跳过最终确认，仍执行检查、备份和布局核对。安装器创建的虚拟环境使用 `esptool==4.13.0` 和 pyserial。如果找到的 Python 版本不对，可设置 `HUELEAF_PYTHON` 指向 Python 3.12。访问 GitHub API 受限时可选设置 `GH_TOKEN` 或 `GITHUB_TOKEN`，公开发布通常无需令牌。
 
-手工准备环境也可以：
+## 如何区分 BIN 文件
 
-```sh
-python3.12 -m venv /path/to/venv
-/path/to/venv/bin/python -m pip install -r requirements-install.txt
-/path/to/venv/bin/python hueleaf.py install ./firmware.bin --port COM5
-```
+| 文件 | 用法 |
+| --- | --- |
+| `hueleaf-firmware-版本.bin` | USB 安装器使用。内含引导程序、分区表、启动信息、应用及安装信息，按区域写入。请勿整片写入或改名放到 TF 卡升级 |
+| `/img/*.bin` | 图片数据，使用传图工具管理 |
+| 整片备份和配套 `.sha256` | 仅用于恢复对应设备，不能当作安装镜像 |
+| 单独的 HueLeaf 应用 BIN | 仅用于匹配现有布局的高级更新。首次迁移必须使用完整安装镜像 |
 
-- 每次安装先检查设备安全状态，并保存完整 4 MiB 备份，再确认写入。
-- `preflight` 只检查并备份，不擦除、不写 flash。
-- `--yes` 可跳过最后的交互确认，仍执行检查和备份。
-- `--backup-dir DIRECTORY` 可指定备份位置。
-- 安装工具会根据目标设备 Flash 分区表自动计算写入地址。
+本文描述当前目录的安装器。v2.0.0 附带的旧版没有 `--app-only` 开关，能直接接收普通 BIN，建议在旧版中按固件版本号安装。
 
-## BIN 的安装约定
-
-新发布的 `hueleaf-firmware-版本.bin` 包含 bootloader、分区表、OTA 启动数据、App，以及文件末尾的安装信息。工具自动提取需要写入的区域；文件中的空洞和末尾信息不会写入设备，不把整个文件从 0 地址直接刷入。
-
-首次迁移自动处理，最终确认会说明是否替换原厂应用区。NVS/PHY 保留；同布局日常更新不擦除蓝牙绑定区。程序从设备/镜像分区信息确定地址，用户不填地址。
-
-无安装信息的普通 `.bin` 默认作为应用固件，按设备 OTA 应用分区自动写入，并设置下次启动到该分区。用户负责选择文件；程序不做 BIN 类型、版本或应用兼容性拦截。首次安装使用发布的完整安装 BIN。
-
-工具支持基于新版格式打包的固件 BIN 文件，通过统一的 Python/Shell 入口安全烧录。
-
-## 传图 GUI
-
-安装 ZIP 内含完整 `gui/` 及网页静态资源。菜单选择“打开传图 GUI”或执行 `gui`，首次使用时补齐图片转换依赖。纯刷机无需 Pillow/NumPy/Numba。
-
-Android 源码独立位于 [`android/hueleaf-remote`](../../android/hueleaf-remote/README.md)。APK 独立发布，不混入固件 Release 的两个附件。
-
-## 数据目录
-
-源码、工具和本地数据分开：
-
-- 本仓库源码运行：默认使用仓库相邻的 `local/`，兼容现有工作区。
-- 独立安装 ZIP：macOS 使用 `~/Library/Application Support/HueLeaf`，Windows 使用 `%LOCALAPPDATA%\HueLeaf`，Linux 使用 `$XDG_DATA_HOME/hueleaf` 或 `~/.local/share/hueleaf`。
-- `HUELEAF_DATA_DIR` 可覆盖数据目录；`HUELEAF_SOURCE` 可指定源码目录。
-
-下载写入 `downloads/`，备份写入 `backups/`，虚拟环境写入 `venvs/`。不要求解压目录可写，不依赖工作目录或仓库名。备份沿用现有完整性记录，供恢复时使用。
+当前默认入口要求完整安装镜像。高级用户可执行 `bash hueleaf.sh preflight ./hueleaf_gallery.bin --app-only`，核对后使用 `install` 代替 `preflight`。该选项只接受本地应用，校验镜像结构、芯片、项目标识、已有布局和分区大小，写入 OTA 启动信息与应用槽 0。镜像若附带 SHA-256 会校验摘要。这些检查不验证发布者身份，请只使用可信来源。
 
 ## 源码开发
 
-在仓库内执行：
+从仓库根目录执行。源码启动器默认使用仓库同级的 `local/`，可用 `HUELEAF_SOURCE` 指定源码。`setup-dev.sh` 准备 ESP-IDF v5.5.4 和 Python 3.12。构建按分支、项目、SDK 和布局隔离。
 
 ```sh
 ./tools/hueleaf-workspace/setup-dev.sh
-./tools/hueleaf-workspace/hueleaf.sh build
-./tools/hueleaf-workspace/hueleaf.sh test
-./tools/hueleaf-workspace/hueleaf.sh workspace
+./tools/hueleaf-workspace/hueleaf-local.sh test --quick
+./tools/hueleaf-workspace/hueleaf-local.sh build
+./tools/hueleaf-workspace/hueleaf-local.sh test
+./tools/hueleaf-workspace/hueleaf-local.sh
 ```
 
-`setup-dev.sh` 准备 ESP-IDF v5.5.4 和 Python 3.12。v2 默认且仅构建蓝牙遥控版，拒绝 `HUELEAF_REMOTE=0`；复现传统版需切到归档源码。`remote-v1` 是兼容保留的布局标识，与固件 2.x 版本号无关。源码构建保留已有分支/项目/SDK/布局隔离及严格来源检查。`./tools/hueleaf-workspace/hueleaf-local.sh install` 安装当前源码构建，与公开入口 `hueleaf.sh install 标签或文件` 区分。
+`hueleaf-local.sh install` 使用已核对来源的工作区构建。`hueleaf.sh install` 接收公开发布标签或安装镜像。v2 只构建 `remote-v1`，复现传统版见 [分支与归档](../../firmware/hueleaf-gallery/docs/branches.md)。[Android 客户端](../../android/hueleaf-remote/README.md) 独立发布。
 
-从已构建输出生成新发布附件：
+### 打包和测试
 
-```sh
-python tools/hueleaf-workspace/package_release.py \
-  --build-dir /absolute/path/to/build \
-  --output-dir /absolute/path/to/new-release-assets
-```
+日常修改可用 `test --quick`，跳过精细模式的整帧转换，C 测试关闭 ASan 和 UBSan。两种模式都检查备份、布局迁移、镜像校验和传图协议，不需要连接设备。
 
-打包前检查构建来源与输出，输出目录必须是新目录。生成目录只有 `hueleaf-installer.zip` 和 `hueleaf-firmware-版本.bin`，不附带校验清单、恢复包或独立 GUI ZIP。安装 ZIP 使用固件目录中的同一份设备辅助代码，避免维护两个版本。
+发布前用默认的 `test`。它依次运行 pytest 和 `firmware/hueleaf-gallery/test_host/run.sh`，包含整帧转换，并对图库、协议和屏幕相关的 C 测试启用内存和未定义行为检测。需要 C 编译器和 Node.js。CI 也运行这两步。指定 `HUELEAF_TEST_BUILD` 可要求 pytest 检查该构建目录中的应用和分区表。Android 单元测试独立运行。
 
-现有 CI 构建后上传这两个候选附件；后续推送新的 `v*` 标签时创建固件 Release。发布流程拒绝覆盖已有 Release，旧附件不调整。Android 使用独立工作流构建；正式签名 APK 发布需要配置签名 secrets，详见 Android README。
-
-## 测试
+只测安装器或打包已有构建时，可单独执行相应命令。
 
 ```sh
 python -m pytest -q tools/hueleaf-workspace/tests
+python tools/hueleaf-workspace/package_release.py --build-dir /path/to/build --output-dir /path/to/new-release-assets
 ```
 
-测试覆盖 Release/本地输入、下载失败、安装镜像、自动地址、迁移、预检、取消，以及打包后的独立运行。设备 I/O 使用模拟，测试不会访问真实串口。
-
-## License
-
-管理工具遵循仓库 [GPL-3.0](../../LICENSE)。分发 ZIP 附带仓库许可文件；源码来自此仓库相应版本。
+输出目录必须尚不存在。工具检查构建来源、输出和安装镜像，生成安装器 ZIP 与固件 BIN 两个附件。发布工作流只为新标签创建 Release。测试使用模拟设备，覆盖打包、下载、独立启动、预检、迁移、取消与镜像校验。安装器遵循仓库 [GPL-3.0](../../LICENSE)，压缩包内附许可证。

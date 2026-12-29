@@ -61,24 +61,21 @@ SPI/刷新失败使上一帧基线失效；物理 OTP 回退成功才可报告�
 TF/屏幕共享 SPI2：每块读卡前释放 panel SPI 锁，读后重新获取；gallery SD 锁与屏幕锁贯穿操作。
 无人连接且无按键的轻量等待阶段仍不访问 TF、不初始化/刷新屏幕；MonoFast 只在明确需要显示 UI 时调用。
 
-## 构建（工作区根目录）
+## 构建与预检
+
+从源码仓库根目录执行，工具会按分支、SDK 和布局选择输出位置。
 
 ```bash
-source devkit-hueleaf_base/tools/hueleaf-workspace/dev-env.sh
-python devkit-hueleaf_base/firmware/hueleaf-gallery/tools/build_candidate.py --remote \
-  --build-dir "$PWD/local/builds/remote-control/gallery/v5.5.4"
-bash devkit-hueleaf_base/firmware/hueleaf-gallery/tools/package.sh \
-  "$PWD/local/builds/remote-control/gallery/v5.5.4" "$PWD/local/artifacts/remote-v1-candidate"
+./tools/hueleaf-workspace/hueleaf-local.sh build
+./tools/hueleaf-workspace/hueleaf-local.sh
 ```
 
-也可在仓库根目录执行 `./tools/hueleaf-workspace/hueleaf.sh build`；v2 固件统一构建蓝牙遥控版。使用新的输出目录，打包时会自动校验来源与产物。
-安装器路径在产物install/flash_install.py；首次加`--migrate-replace-stock --backup-dir "$PWD/local/backups"`。
-备份恢复与断电风险见[布局与迁移](flash-layout.md)。不要用裸idf flash迁移。
+菜单中先预检，再选「安装已有构建」。首次迁移和中断恢复见 [分区迁移说明](flash-layout.md)。安装公开版本请使用 [Release 安装器](../../../tools/hueleaf-workspace/README.md)。
 
 ## USB设置与电脑调试
 
 ```bash
-cd devkit-hueleaf_base/tools/hueleaf-push
+cd tools/hueleaf-push
 python hueleaf_remote_config.py /dev/cu.usbmodemXXX --provision /安全目录/pendant-key.json --reboot
 python hueleaf_remote_config.py /dev/cu.usbmodemXXX
 python hueleaf_remote_config.py /dev/cu.usbmodemXXX --options 30000 120000 10000 0 3 --reboot

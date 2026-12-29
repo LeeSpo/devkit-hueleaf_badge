@@ -1,5 +1,7 @@
 # remote-v1 MonoFast 软件验证记录
 
+这份记录覆盖当时的主机测试和编译检查。对应构建未在此轮刷入实板，不代表其他版本的硬件验收结论。
+
 验证日期：2026-11-10。分支 remote-control，基线提交 `01c3bfb`，修订位于未提交工作树；
 具体源码 SHA256、base commit 和 SDK 配置由安装包 build_provenance.json 记录。
 
@@ -8,8 +10,7 @@
 - 基线：Python 246 passed、2 skipped；C 主机检查通过；两种旧构建源码指纹检查通过。
 - 修订版：ESP-IDF v5.5.4 / ESP32-C5，remote-v1 与传统保留原厂配置均构建通过，无编译警告。
   两种构建均为 `CONFIG_HL_MONO_FAST=y`，remote-v1 保留 BLE 与省电设置。
-- Python：252 passed，2 skipped。跳过项依赖源码目录 build/ 的旧预检镜像；实际产物在工作区
-  local/builds/remote-control/monofast/，其布局、provenance 和包内哈希另行检查。
+- Python：252 passed，2 skipped。跳过项依赖源码目录 build/ 的旧预检镜像；另行检查了实际构建的分区布局、来源和包内哈希。
 - C 主机检查通过；新增真实编码器/屏幕驱动检查以 AddressSanitizer 和 UndefinedBehaviorSanitizer 运行通过。
 - 紧凑编码：45 帧及所有 full_clear/mono_clear 传输平面逐字节匹配 FrameFilm 参考实现；
   覆盖全黑、全白、随机图案、非对称边缘像素、只读当前帧与前后保护字节。
