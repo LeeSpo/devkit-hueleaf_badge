@@ -31,8 +31,10 @@ class GuiClient:
         if body is not _NO_BODY:
             request.data = json.dumps(body).encode()
             request.add_header("Content-Type", "application/json")
+        # Fine conversion can include Numba compilation on a cold CI runner.
+        timeout = 60 if path == "/api/convert" else 5
         try:
-            response = urllib.request.urlopen(request, timeout=5)
+            response = urllib.request.urlopen(request, timeout=timeout)
         except urllib.error.HTTPError as error:
             response = error
         with response:
@@ -65,6 +67,8 @@ def gui_http(monkeypatch):
     monkeypatch.setattr(gui_jobs, "_jobs", {})
     monkeypatch.setattr(push, "open_serial", lambda port: pytest.fail(f"Unexpected USB access: {port}"))
     with ThreadingHTTPServer(("127.0.0.1", 0), hueleaf_gui.H) as server:
+        # Let server_close() join handlers even when the client timed out.
+        server.daemon_threads = False
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         try:
@@ -72,9 +76,9 @@ def gui_http(monkeypatch):
         finally:
             server.shutdown()
             thread.join(timeout=5)
-            for device in gui_devices._devs.values():
-                device.close()
-            assert not thread.is_alive()
+    for device in gui_devices._devs.values():
+        device.close()
+    assert not thread.is_alive()
 
 
 @pytest.fixture

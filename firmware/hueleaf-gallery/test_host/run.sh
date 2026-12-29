@@ -23,8 +23,8 @@ run_test tap_wake_test -Itap_wake_stubs -Islideshow_stubs -Iproto_stubs -Irtc_st
     tap_wake_test.c ../main/imu/tap_guard.c ../main/runtime_state.c
 run_test fw_retire_test -I../main fw_retire_test.c ../main/fw_retire.c
 run_test tap_guard_test -I../main/imu tap_guard_test.c ../main/imu/tap_guard.c
-run_test runtime_state_test -Igallery_stubs -I../main runtime_state_test.c ../main/runtime_state.c
-run_test status_cache_test -Iproto_stubs -I../main -DSTATUS_CACHE_SOURCE='"../main/status_cache.c"' \
+run_test runtime_state_test -std=gnu11 -Wextra -Igallery_stubs -I../main runtime_state_test.c ../main/runtime_state.c
+run_test status_cache_test -std=gnu11 -Wextra -Iproto_stubs -I../main -DSTATUS_CACHE_SOURCE='"../main/status_cache.c"' \
     status_cache_test.c ../main/runtime_state.c
 run_test proto_test -Iproto_stubs -I../main -DPROTO_SOURCE='"../main/proto.c"' \
     proto_test.c ../main/proto_device.c ../main/proto_preview.c \
@@ -49,7 +49,7 @@ run_gallery gallery_mono_image_test ../main/frame.c
 run_gallery gallery_selection_test
 run_gallery gallery_labels_test
 echo "OK runtime/cache/protocol/gallery session checks"
-run_test tf_card_test -Itf_stubs tf_card_test.c
+run_test tf_card_test -std=c11 -Wextra -Werror -Itf_stubs tf_card_test.c
 
 run_test remote_policy_test -Wextra -I../main remote_policy_test.c ../main/remote_policy.c
 run_test remote_lifecycle_test -Wextra -Iremote_stubs -I../main \
